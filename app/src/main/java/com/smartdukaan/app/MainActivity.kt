@@ -570,3 +570,109 @@ private fun ProductDialog(
                     label = { Text("Selling price (₹) *") },
                     singleLine = true,
                     keyboardOptions =
+
+                        KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    stock,
+                    { stock = it },
+                    label = { Text("Stock quantity *") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val buy = purchasePrice.toDoubleOrNull()
+                val sell = sellingPrice.toDoubleOrNull()
+                val quantity = stock.toIntOrNull()
+                error = when {
+                    name.isBlank() -> "Enter the product name."
+                    buy == null || buy < 0 -> "Enter a valid purchase price."
+                    sell == null || sell < 0 -> "Enter a valid selling price."
+                    quantity == null || quantity < 0 -> "Enter a valid stock quantity."
+                    else -> null
+                }
+                if (error == null) {
+                    onSave(Product(name.trim(), category.trim(), buy!!, sell!!, quantity!!))
+                }
+            }) {
+                Text(if (initialProduct == null) "Save Product" else "Update Product")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+private fun money(value: Double): String =
+    String.format(Locale.US, "%.2f", value)
+
+@Composable
+private fun StatCard(
+    title: String,
+    value: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Icon(icon, null, tint = Blue, modifier = Modifier.size(25.dp))
+            Spacer(Modifier.height(10.dp))
+            Text(value, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Navy)
+            Text(title, color = Color.Gray, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun ActionCard(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(icon, null, tint = Blue, modifier = Modifier.size(30.dp))
+            Spacer(Modifier.height(8.dp))
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Navy)
+        }
+    }
+}
+
+@Composable
+private fun SimplePlaceholder(
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(title, color = Navy, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(message, color = Color.Gray)
+    }
+}
