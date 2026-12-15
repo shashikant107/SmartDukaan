@@ -356,6 +356,14 @@ private fun ProductsScreen(
     onEdit: (Int) -> Unit,
     onDelete: (Int) -> Unit
 ) {
+    var searchQuery by remember { mutableStateOf("") }
+    val filteredProducts = products.mapIndexed { index, product ->
+        index to product
+    }.filter { (_, product) ->
+        product.name.contains(searchQuery.trim(), ignoreCase = true) ||
+            product.category.contains(searchQuery.trim(), ignoreCase = true)
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(18.dp),
@@ -372,6 +380,25 @@ private fun ProductsScreen(
                 "${products.size} products in your shop",
                 color = Color.Gray,
                 fontSize = 13.sp
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = { Text("Search by product or category") },
+                leadingIcon = {
+                    Icon(Icons.Default.Search, contentDescription = "Search")
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp)
             )
             Spacer(Modifier.height(8.dp))
             Button(
@@ -414,8 +441,28 @@ private fun ProductsScreen(
                     }
                 }
             }
+        } else if (filteredProducts.isEmpty()) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(Icons.Default.SearchOff, null, tint = Blue,
+                            modifier = Modifier.size(36.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Text("No matching products", fontWeight = FontWeight.Bold)
+                        Text("Try another product name or category.",
+                            color = Color.Gray, fontSize = 13.sp)
+                    }
+                }
+            }
         } else {
-            itemsIndexed(products) { index, product ->
+            itemsIndexed(filteredProducts) { _, result ->
+                val index = result.first
+                val product = result.second
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = Color.White
