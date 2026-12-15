@@ -37,6 +37,18 @@ private data class Product(
     val stock: Int
 )
 
+private data class SaleItem(
+    val productName: String,
+    val quantity: Int,
+    val unitPrice: Double
+)
+
+private data class Sale(
+    val createdAt: Long,
+    val items: List<SaleItem>,
+    val total: Double
+)
+
 private fun loadProducts(context: Context): List<Product> {
     val saved = context.getSharedPreferences(
         "smart_dukaan", Context.MODE_PRIVATE
@@ -74,6 +86,51 @@ private fun saveProducts(context: Context, products: List<Product>) {
         .edit().putString("products", array.toString()).apply()
 }
 
+private fun loadSales(context: Context): List<Sale> {
+    val saved = context.getSharedPreferences(
+        "smart_dukaan", Context.MODE_PRIVATE
+    ).getString("sales", "[]") ?: "[]"
+    return try {
+        val array = JSONArray(saved)
+        (0 until array.length()).map { index ->
+            val obj = array.getJSONObject(index)
+            val itemsJson = obj.getJSONArray("items")
+            val items = (0 until itemsJson.length()).map { itemIndex ->
+                val item = itemsJson.getJSONObject(itemIndex)
+                SaleItem(
+                    item.optString("productName"),
+                    item.optInt("quantity"),
+                    item.optDouble("unitPrice")
+                )
+            }
+            Sale(obj.optLong("createdAt"), items, obj.optDouble("total"))
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveSales(context: Context, sales: List<Sale>) {
+    val array = JSONArray()
+    sales.forEach { sale ->
+        val items = JSONArray()
+        sale.items.forEach { item ->
+            items.put(JSONObject().apply {
+                put("productName", item.productName)
+                put("quantity", item.quantity)
+                put("unitPrice", item.unitPrice)
+            })
+        }
+        array.put(JSONObject().apply {
+            put("createdAt", sale.createdAt)
+            put("items", items)
+            put("total", sale.total)
+        })
+    }
+    context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
+        .edit().putString("sales", array.toString()).apply()
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +150,11 @@ fun SmartDukaanApp() {
             addAll(loadProducts(context))
         }
     }
+    val sales = remember {
+        mutableStateListOf<Sale>().apply {
+            addAll(loadSales(context))
+        }
+    }
 
     var selected by remember { mutableIntStateOf(0) }
     var showAddProduct by remember { mutableStateOf(false) }
@@ -106,7 +168,7 @@ fun SmartDukaanApp() {
                 val tabs = listOf(
                     "Home" to Icons.Default.Home,
                     "Products" to Icons.Default.Inventory2,
-                    "Orders" to Icons.Default.ReceiptLong,
+                    "Billing" to Icons.Default.ReceiptLong,
                     "More" to Icons.Default.Menu
                 )
                 tabs.forEachIndexed { index, tab ->
@@ -149,10 +211,24 @@ fun SmartDukaanApp() {
                 onDelete = { deletingIndex = it }
             )
 
-            2 -> SimplePlaceholder(
-                "Orders",
-                "Your customer orders will appear here.",
-                Modifier.padding(padding)
+            2 -> BillingScreen(
+                products = products,
+                sales = sales,
+                modifier = Modifier.padding(padding),
+                onSaveSale = { sale ->
+                    sale.items.forEach { item ->
+                        val productIndex = products.indexOfFirst { it.name == item.productName }
+                        if (productIndex >= 0) {
+                            val current = products[productIndex]
+                            products[productIndex] = current.copy(
+                                stock = (current.stock - item.quantity).coerceAtLeast(0)
+                            )
+                        }
+                    }
+                    saveProducts(context, products)
+                    sales.add(0, sale)
+                    saveSales(context, sales)
+                }
             )
 
             else -> SimplePlaceholder(
@@ -538,6 +614,139 @@ private fun ProductsScreen(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BillingScreen(
+    products: List<Product>,
+    sales: List<Sale>,
+    modifier: Modifier = Modifier,
+    onSaveSale: (Sale) -> Unit
+) {
+    val quantities = remember { mutableStateMapOf<Int, Int>() }
+    val selectedItems = quantities.filter { (index, quantity) ->
+        index in products.indices && quantity > 0
+    }
+    val total = selectedItems.entries.sumOf { (index, quantity) ->
+        products[index].sellingPrice * quantity
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text("Sales & Billing", color = Navy, fontSize = 24.sp,
+                fontWeight = FontWeight.Bold)
+            Text("Select products and quantities to create a bill.",
+                color = Color.Gray, fontSize = 13.sp)
+        }
+
+        if (products.isEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Text("Add products first from the Products tab.",
+                        modifier = Modifier.padding(20.dp), color = Color.Gray)
+                }
+            }
+        } else {
+            item {
+                Text("Choose Products", color = Navy, fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp)
+            }
+            itemsIndexed(products) { index, product ->
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(14.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(product.name, color = Navy, fontWeight = FontWeight.Bold)
+                            Text("₹${money(product.sellingPrice)}  •  Stock: ${product.stock}",
+                                color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    val next = (quantities[index] ?: 0) - 1
+                                    if (next <= 0) quantities.remove(index)
+                                    else quantities[index] = next
+                                },
+                                enabled = (quantities[index] ?: 0) > 0
+                            ) { Icon(Icons.Default.Remove, "Decrease quantity") }
+                            Text((quantities[index] ?: 0).toString(),
+                                fontWeight = FontWeight.Bold)
+                            IconButton(
+                                onClick = { quantities[index] = (quantities[index] ?: 0) + 1 },
+                                enabled = product.stock > (quantities[index] ?: 0)
+                            ) { Icon(Icons.Default.Add, "Increase quantity") }
+                        }
+                    }
+                }
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF1FC)),
+                    shape = RoundedCornerShape(16.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text("Bill Total", color = Navy, fontWeight = FontWeight.Bold)
+                        Text("₹${money(total)}", color = Navy, fontSize = 28.sp,
+                            fontWeight = FontWeight.ExtraBold)
+                        Button(
+                            onClick = {
+                                val items = selectedItems.map { (index, quantity) ->
+                                    SaleItem(products[index].name, quantity,
+                                        products[index].sellingPrice)
+                                }
+                                if (items.isNotEmpty()) {
+                                    onSaveSale(Sale(System.currentTimeMillis(), items, total))
+                                    quantities.clear()
+                                }
+                            },
+                            enabled = selectedItems.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.ReceiptLong, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Save Bill")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Recent Bills", color = Navy, fontWeight = FontWeight.Bold,
+                fontSize = 18.sp)
+        }
+        if (sales.isEmpty()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Text("No bills yet. Your saved sales will appear here.",
+                        modifier = Modifier.padding(18.dp), color = Color.Gray)
+                }
+            }
+        } else {
+            itemsIndexed(sales) { _, sale ->
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(14.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                        Text("Bill • ${sale.items.sumOf { it.quantity }} items",
+                            color = Navy, fontWeight = FontWeight.Bold)
+                        sale.items.forEach { item ->
+                            Text("${item.productName} × ${item.quantity}  —  ₹${money(item.unitPrice * item.quantity)}",
+                                color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text("Total: ₹${money(sale.total)}", color = Navy,
+                            fontWeight = FontWeight.Bold)
                     }
                 }
             }
