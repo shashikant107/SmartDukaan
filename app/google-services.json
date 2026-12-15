@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "811599526084",
+    "project_id": "smart-dukaan-406c7",
+    "storage_bucket": "smart-dukaan-406c7.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:811599526084:android:206f48e47096fc3a187191",
+        "android_client_info": {
+          "package_name": "com.smartdukaan.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyByO1XoGGNT76G56_wHcn5wlYrQM5FxIyM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
