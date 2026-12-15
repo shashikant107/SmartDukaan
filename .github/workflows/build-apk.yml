@@ -32,6 +32,11 @@ jobs:
           yes | sdkmanager --licenses
           sdkmanager --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
+      - name: Print Android signing fingerprints
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:signingReport
+
       - name: Build APK
         run: |
           chmod +x gradlew
