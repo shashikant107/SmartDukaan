@@ -1,5 +1,6 @@
 package com.smartdukaan.app
 
+import android.app.Activity
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -24,6 +25,12 @@ import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.concurrent.TimeUnit
+import com.google.firebase.FirebaseException
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthOptions
+import com.google.firebase.auth.PhoneAuthProvider
 
 private val Navy = Color(0xFF142D52)
 private val Blue = Color(0xFF2878E5)
@@ -143,7 +150,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SmartDukaanApp() {
+private fun DashboardApp(onSignOut: () -> Unit) {
     val context = LocalContext.current
     val products = remember {
         mutableStateListOf<Product>().apply {
@@ -231,10 +238,9 @@ fun SmartDukaanApp() {
                 }
             )
 
-            else -> SimplePlaceholder(
-                "More",
-                "More Smart Dukaan features will be added here.",
-                Modifier.padding(padding)
+            else -> MoreScreen(
+                modifier = Modifier.padding(padding),
+                onSignOut = onSignOut
             )
         }
     }
@@ -289,6 +295,281 @@ fun SmartDukaanApp() {
                 }
             }
         )
+    }
+}
+
+
+@Composable
+fun SmartDukaanApp() {
+    val activity = LocalContext.current as Activity
+    val auth = remember { FirebaseAuth.getInstance() }
+    var currentUser by remember { mutableStateOf(auth.currentUser) }
+    var phoneNumber by remember { mutableStateOf("") }
+    var otp by remember { mutableStateOf("") }
+    var verificationId by remember { mutableStateOf<String?>(null) }
+    var sendingCode by remember { mutableStateOf(false) }
+    var verifyingCode by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentUser = firebaseAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    if (currentUser != null) {
+        DashboardApp(onSignOut = { auth.signOut() })
+    } else {
+        PhoneLoginScreen(
+            phoneNumber = phoneNumber,
+            onPhoneNumberChange = {
+                phoneNumber = it.filter(Char::isDigit).take(10)
+                errorMessage = null
+            },
+            otp = otp,
+            onOtpChange = {
+                otp = it.filter(Char::isDigit).take(6)
+                errorMessage = null
+            },
+            otpSent = verificationId != null,
+            sendingCode = sendingCode,
+            verifyingCode = verifyingCode,
+            errorMessage = errorMessage,
+            onSendCode = {
+                if (phoneNumber.length != 10) {
+                    errorMessage = "Enter a valid 10-digit mobile number."
+                } else {
+                    sendingCode = true
+                    errorMessage = null
+                    val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+                        override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                            verifyingCode = true
+                            auth.signInWithCredential(credential)
+                                .addOnCompleteListener(activity) { task ->
+                                    verifyingCode = false
+                                    if (!task.isSuccessful) {
+                                        errorMessage = task.exception?.localizedMessage
+                                            ?: "Phone verification failed. Try again."
+                                    }
+                                }
+                        }
+
+                        override fun onVerificationFailed(exception: FirebaseException) {
+                            sendingCode = false
+                            errorMessage = exception.localizedMessage
+                                ?: "Could not send OTP. Check Firebase phone sign-in settings."
+                        }
+
+                        override fun onCodeSent(
+                            id: String,
+                            token: PhoneAuthProvider.ForceResendingToken
+                        ) {
+                            verificationId = id
+                            sendingCode = false
+                            otp = ""
+                            errorMessage = "OTP sent to +91 $phoneNumber"
+                        }
+                    }
+                    val options = PhoneAuthOptions.newBuilder(auth)
+                        .setPhoneNumber("+91$phoneNumber")
+                        .setTimeout(60L, TimeUnit.SECONDS)
+                        .setActivity(activity)
+                        .setCallbacks(callbacks)
+                        .build()
+                    PhoneAuthProvider.verifyPhoneNumber(options)
+                }
+            },
+            onVerifyCode = {
+                val id = verificationId
+                if (otp.length != 6) {
+                    errorMessage = "Enter the 6-digit OTP."
+                } else if (id != null) {
+                    verifyingCode = true
+                    errorMessage = null
+                    val credential = PhoneAuthProvider.getCredential(id, otp)
+                    auth.signInWithCredential(credential)
+                        .addOnCompleteListener(activity) { task ->
+                            verifyingCode = false
+                            if (!task.isSuccessful) {
+                                errorMessage = task.exception?.localizedMessage
+                                    ?: "Incorrect or expired OTP. Try again."
+                            }
+                        }
+                }
+            },
+            onChangeNumber = {
+                verificationId = null
+                otp = ""
+                errorMessage = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun PhoneLoginScreen(
+    phoneNumber: String,
+    onPhoneNumberChange: (String) -> Unit,
+    otp: String,
+    onOtpChange: (String) -> Unit,
+    otpSent: Boolean,
+    sendingCode: Boolean,
+    verifyingCode: Boolean,
+    errorMessage: String?,
+    onSendCode: () -> Unit,
+    onVerifyCode: () -> Unit,
+    onChangeNumber: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            Icons.Default.Storefront,
+            contentDescription = null,
+            tint = Blue,
+            modifier = Modifier.size(58.dp)
+        )
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "SMART DUKAAN",
+            color = Navy,
+            fontSize = 27.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Text(
+            "Your business, simplified",
+            color = Color.Gray,
+            fontSize = 14.sp
+        )
+        Spacer(Modifier.height(34.dp))
+        Text(
+            if (otpSent) "Verify your mobile number" else "Login or create account",
+            color = Navy,
+            fontSize = 21.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (otpSent) "Enter the 6-digit code sent to +91 $phoneNumber"
+            else "Enter your mobile number to continue",
+            color = Color.Gray,
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(20.dp))
+
+        if (!otpSent) {
+            OutlinedTextField(
+                value = phoneNumber,
+                onValueChange = onPhoneNumberChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Mobile number") },
+                leadingIcon = { Text("+91", color = Navy, fontWeight = FontWeight.Bold) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp)
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onSendCode,
+                enabled = !sendingCode,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                if (sendingCode) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text("Send OTP", fontSize = 16.sp)
+                }
+            }
+        } else {
+            OutlinedTextField(
+                value = otp,
+                onValueChange = onOtpChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("6-digit OTP") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp)
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onVerifyCode,
+                enabled = !verifyingCode,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                if (verifyingCode) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text("Verify & Continue", fontSize = 16.sp)
+                }
+            }
+            TextButton(onClick = onChangeNumber) {
+                Text("Change mobile number")
+            }
+        }
+
+        if (!errorMessage.isNullOrBlank()) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                errorMessage,
+                color = if (errorMessage.startsWith("OTP sent"))
+                    Color(0xFF218838) else MaterialTheme.colorScheme.error,
+                fontSize = 13.sp
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        Text(
+            "By continuing, you agree to use Smart Dukaan responsibly.",
+            color = Color.Gray,
+            fontSize = 11.sp
+        )
+    }
+}
+
+@Composable
+private fun MoreScreen(
+    modifier: Modifier = Modifier,
+    onSignOut: () -> Unit
+) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text("More", color = Navy, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Text("Smart Dukaan", color = Navy, fontWeight = FontWeight.Bold)
+                Text("Manage your shop from one place.", color = Color.Gray,
+                    fontSize = 13.sp)
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = onSignOut,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Logout, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Logout")
+                }
+            }
+        }
     }
 }
 
