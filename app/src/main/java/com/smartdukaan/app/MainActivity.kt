@@ -28,6 +28,7 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
@@ -334,6 +335,7 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit) {
 
             3 -> MoreScreen(
                 modifier = Modifier.padding(padding),
+                auth = FirebaseAuth.getInstance(),
                 onSignOut = onSignOut,
                 onCustomers = { selected = 4 }
             )
@@ -427,6 +429,10 @@ fun SmartDukaanApp() {
     var sendingCode by remember { mutableStateOf(false) }
     var verifyingCode by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showEmailLogin by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var emailBusy by remember { mutableStateOf(false) }
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
@@ -443,6 +449,32 @@ fun SmartDukaanApp() {
                 CloudBackup.clearSession()
                 auth.signOut()
             }
+        )
+    } else if (showEmailLogin) {
+        EmailLoginScreen(
+            email = email,
+            onEmailChange = { email = it.trim(); errorMessage = null },
+            password = password,
+            onPasswordChange = { password = it; errorMessage = null },
+            busy = emailBusy,
+            errorMessage = errorMessage,
+            onLogin = {
+                if (email.isBlank() || password.isBlank()) {
+                    errorMessage = "Enter your email and password."
+                } else {
+                    emailBusy = true
+                    errorMessage = null
+                    auth.signInWithEmailAndPassword(email.trim(), password)
+                        .addOnCompleteListener(activity) { task ->
+                            emailBusy = false
+                            if (!task.isSuccessful) {
+                                errorMessage = task.exception?.localizedMessage
+                                    ?: "Email login failed. Check your details."
+                            }
+                        }
+                }
+            },
+            onPhoneLogin = { showEmailLogin = false; errorMessage = null }
         )
     } else {
         PhoneLoginScreen(
@@ -526,7 +558,8 @@ fun SmartDukaanApp() {
                 verificationId = null
                 otp = ""
                 errorMessage = null
-            }
+            },
+            onEmailLogin = { showEmailLogin = true; errorMessage = null }
         )
     }
 }
@@ -543,7 +576,8 @@ private fun PhoneLoginScreen(
     errorMessage: String?,
     onSendCode: () -> Unit,
     onVerifyCode: () -> Unit,
-    onChangeNumber: () -> Unit
+    onChangeNumber: () -> Unit,
+    onEmailLogin: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -655,6 +689,11 @@ private fun PhoneLoginScreen(
                 fontSize = 13.sp
             )
         }
+        if (!otpSent) {
+            TextButton(onClick = onEmailLogin) {
+                Text("Login with email instead")
+            }
+        }
         Spacer(Modifier.height(24.dp))
         Text(
             "By continuing, you agree to use Smart Dukaan responsibly.",
@@ -665,11 +704,59 @@ private fun PhoneLoginScreen(
 }
 
 @Composable
+private fun EmailLoginScreen(
+    email: String,
+    onEmailChange: (String) -> Unit,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    busy: Boolean,
+    errorMessage: String?,
+    onLogin: () -> Unit,
+    onPhoneLogin: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Default.Storefront, null, tint = Blue, modifier = Modifier.size(54.dp))
+        Spacer(Modifier.height(14.dp))
+        Text("SMART DUKAAN", color = Navy, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold)
+        Spacer(Modifier.height(28.dp))
+        Text("Login with email", color = Navy, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(email, onEmailChange, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Email address") }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(password, onPasswordChange, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Password") }, singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = onLogin, enabled = !busy, modifier = Modifier.fillMaxWidth().height(50.dp)) {
+            if (busy) CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White)
+            else Text("Login")
+        }
+        if (!errorMessage.isNullOrBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(errorMessage, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+        }
+        TextButton(onClick = onPhoneLogin) { Text("Back to phone login") }
+    }
+}
+
+@Composable
 private fun MoreScreen(
     modifier: Modifier = Modifier,
+    auth: FirebaseAuth,
     onSignOut: () -> Unit,
     onCustomers: () -> Unit
 ) {
+    var showEmailLink by remember { mutableStateOf(false) }
+    var linkEmail by remember { mutableStateOf("") }
+    var linkPassword by remember { mutableStateOf("") }
+    var linkBusy by remember { mutableStateOf(false) }
+    var linkMessage by remember { mutableStateOf<String?>(null) }
     Column(
         modifier = modifier.fillMaxSize().padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -695,6 +782,17 @@ private fun MoreScreen(
                     Spacer(Modifier.width(8.dp))
                     Text("Customers & Udhar")
                 }
+                Spacer(Modifier.height(16.dp))
+                Text("Account security", color = Navy, fontWeight = FontWeight.Bold)
+                Text("Link an email and password to this same account. Your shop backup UID will stay the same.",
+                    color = Color.Gray, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { showEmailLink = true; linkMessage = null },
+                    modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Email, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Set up email login")
+                }
                 Spacer(Modifier.height(8.dp))
                 Text("Smart Dukaan", color = Navy, fontWeight = FontWeight.Bold)
                 Text("Manage your shop from one place.", color = Color.Gray,
@@ -710,6 +808,54 @@ private fun MoreScreen(
                 }
             }
         }
+    }
+    if (showEmailLink) {
+        AlertDialog(
+            onDismissRequest = { if (!linkBusy) showEmailLink = false },
+            title = { Text("Link email to this account") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This links email login to your currently signed-in account. Do not sign out before linking.",
+                        color = Color.Gray, fontSize = 12.sp)
+                    OutlinedTextField(linkEmail, { linkEmail = it.trim(); linkMessage = null },
+                        label = { Text("Email address") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+                    OutlinedTextField(linkPassword, { linkPassword = it; linkMessage = null },
+                        label = { Text("Create password (6+ characters)") }, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                    linkMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                Button(enabled = !linkBusy, onClick = {
+                    if (!android.util.Patterns.EMAIL_ADDRESS.matcher(linkEmail).matches()) {
+                        linkMessage = "Enter a valid email address."
+                    } else if (linkPassword.length < 6) {
+                        linkMessage = "Password must be at least 6 characters."
+                    } else {
+                        val user = auth.currentUser
+                        if (user == null) {
+                            linkMessage = "Please sign in again before linking email."
+                        } else {
+                            linkBusy = true
+                            val credential = EmailAuthProvider.getCredential(linkEmail.trim(), linkPassword)
+                            user.linkWithCredential(credential).addOnCompleteListener { task ->
+                                linkBusy = false
+                                if (task.isSuccessful) {
+                                    showEmailLink = false
+                                    linkEmail = ""
+                                    linkPassword = ""
+                                } else {
+                                    linkMessage = task.exception?.localizedMessage
+                                        ?: "Could not link email. Check whether this email is already used."
+                                }
+                            }
+                        }
+                    }
+                }) { Text(if (linkBusy) "Linking…" else "Link email") }
+            },
+            dismissButton = { TextButton(onClick = { showEmailLink = false }) { Text("Cancel") } }
+        )
     }
 }
 
