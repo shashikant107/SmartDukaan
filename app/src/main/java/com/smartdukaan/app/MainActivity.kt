@@ -202,7 +202,8 @@ private fun DashboardApp(onSignOut: () -> Unit) {
             }
         }
     ) { padding ->
-        when (selected) {
+        key(selected) {
+            when (selected) {
             0 -> HomeScreen(
                 products = products,
                 modifier = Modifier.padding(padding),
@@ -242,6 +243,7 @@ private fun DashboardApp(onSignOut: () -> Unit) {
                 modifier = Modifier.padding(padding),
                 onSignOut = onSignOut
             )
+            }
         }
     }
 
