@@ -1131,7 +1131,8 @@ private fun HomeScreen(
     onAddProduct: () -> Unit,
     onViewProducts: () -> Unit
 ) {
-    val lowStock = products.count { it.stock <= 5 }
+    val lowStockProducts = products.filter { it.stock <= 5 }.sortedBy { it.stock }
+    val lowStock = lowStockProducts.size
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1203,6 +1204,55 @@ private fun HomeScreen(
                     Modifier.weight(1f))
                 StatCard("Low Stock", lowStock.toString(),
                     Icons.Default.Warning, Modifier.weight(1f))
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (lowStockProducts.isEmpty()) Color(0xFFE8F5E9) else Color(0xFFFFF3E0)
+                ),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            if (lowStockProducts.isEmpty()) Icons.Default.CheckCircle else Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = if (lowStockProducts.isEmpty()) Color(0xFF218838) else Color(0xFFE07B00)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (lowStockProducts.isEmpty()) "Stock Levels Healthy" else "Low Stock Alert",
+                            color = Navy,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (lowStockProducts.isEmpty()) {
+                        Text("No products need restocking right now.", color = Color.Gray, fontSize = 13.sp)
+                    } else {
+                        Text("$lowStock product(s) have 5 or fewer units remaining.", color = Color.Gray, fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                        lowStockProducts.take(5).forEach { product ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(product.name, color = Navy, fontWeight = FontWeight.Medium)
+                                Text(
+                                    if (product.stock == 0) "Out of stock" else "${product.stock} left",
+                                    color = if (product.stock == 0) Color(0xFFD32F2F) else Color(0xFFE07B00),
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (lowStockProducts.size > 5) {
+                            Text("And ${lowStockProducts.size - 5} more…", color = Color.Gray, fontSize = 12.sp)
+                        }
+                    }
+                }
             }
         }
 
