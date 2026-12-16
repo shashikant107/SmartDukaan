@@ -12,7 +12,20 @@
           "package_name": "com.smartdukaan.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "811599526084-to0vofulr9cunqpp9oaavc09upc8uvfp.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.smartdukaan.app",
+            "certificate_hash": "9c87db56f614c973814eb41fa36093b845f6b837"
+          }
+        },
+        {
+          "client_id": "811599526084-ot62eabj5h88o4ioseipfmimm5nfpigd.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyByO1XoGGNT76G56_wHcn5wlYrQM5FxIyM"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "811599526084-0bqi7m12mtdlm2pccjgd1hjl7qid4619.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }
