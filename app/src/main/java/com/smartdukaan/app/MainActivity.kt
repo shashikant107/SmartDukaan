@@ -219,6 +219,7 @@ private fun DashboardApp(onSignOut: () -> Unit) {
                     "Home" to Icons.Default.Home,
                     "Products" to Icons.Default.Inventory2,
                     "Billing" to Icons.Default.ReceiptLong,
+                    "Customers" to Icons.Default.People,
                     "More" to Icons.Default.Menu
                 )
                 tabs.forEachIndexed { index, tab ->
