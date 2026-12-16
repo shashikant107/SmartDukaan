@@ -47,9 +47,11 @@ import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.code.scanner.GmsBarcodeScanning
 
-private val Navy = Color(0xFF142D52)
-private val Blue = Color(0xFF2878E5)
-private val Bg = Color(0xFFF4F6FA)
+private val Navy = Color(0xFF10243E)
+private val Blue = Color(0xFF246BCE)
+private val Bg = Color(0xFFF5F7FB)
+private val Teal = Color(0xFF159A91)
+private val SoftBlue = Color(0xFFEAF2FF)
 
 private data class Product(
     val name: String,
@@ -301,7 +303,26 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
         }
         setContent {
-            MaterialTheme {
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = Blue,
+                    onPrimary = Color.White,
+                    secondary = Teal,
+                    onSecondary = Color.White,
+                    background = Bg,
+                    onBackground = Navy,
+                    surface = Color.White,
+                    onSurface = Navy,
+                    surfaceVariant = SoftBlue,
+                    onSurfaceVariant = Navy,
+                    error = Color(0xFFCF4545)
+                ),
+                shapes = Shapes(
+                    small = RoundedCornerShape(12.dp),
+                    medium = RoundedCornerShape(18.dp),
+                    large = RoundedCornerShape(24.dp)
+                )
+            ) {
                 SmartDukaanApp()
             }
         }
@@ -385,7 +406,10 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
     Scaffold(
         containerColor = Bg,
         bottomBar = {
-            NavigationBar(containerColor = Color.White) {
+            NavigationBar(
+                containerColor = Color.White,
+                tonalElevation = 8.dp
+            ) {
                 val tabs = listOf(
                     "Home" to Icons.Default.Home,
                     "Products" to Icons.Default.Inventory2,
@@ -400,7 +424,14 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                         icon = {
                             Icon(tab.second, contentDescription = tab.first)
                         },
-                        label = { Text(tab.first) }
+                        label = { Text(tab.first, fontWeight = if (selected == index) FontWeight.SemiBold else FontWeight.Normal) },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Blue,
+                            selectedTextColor = Navy,
+                            indicatorColor = SoftBlue,
+                            unselectedIconColor = Color(0xFF8491A3),
+                            unselectedTextColor = Color(0xFF8491A3)
+                        )
                     )
                 }
             }
