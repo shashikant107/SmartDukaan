@@ -45,6 +45,7 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.code.scanner.GmsBarcodeScanning
 
 private val Navy = Color(0xFF142D52)
 private val Blue = Color(0xFF2878E5)
@@ -56,7 +57,8 @@ private data class Product(
     val purchasePrice: Double,
     val sellingPrice: Double,
     val stock: Int,
-    val expiryDate: String = ""
+    val expiryDate: String = "",
+    val barcode: String = ""
 )
 
 private data class SaleItem(
@@ -125,7 +127,8 @@ private fun loadProducts(context: Context): List<Product> {
                 item.optDouble("purchasePrice"),
                 item.optDouble("sellingPrice"),
                 item.optInt("stock"),
-                item.optString("expiryDate")
+                item.optString("expiryDate"),
+                item.optString("barcode")
             )
         }
     } catch (_: Exception) {
@@ -211,6 +214,18 @@ private fun notifyStockChanges(
     }
 }
 
+private fun launchBarcodeScanner(context: Context, onResult: (String) -> Unit, onError: (String) -> Unit) {
+    GmsBarcodeScanning.getClient(context).startScan()
+        .addOnSuccessListener { barcode ->
+            barcode.rawValue?.takeIf { it.isNotBlank() }?.let(onResult)
+                ?: onError("No barcode was detected.")
+        }
+        .addOnCanceledListener { }
+        .addOnFailureListener { error ->
+            onError(error.localizedMessage ?: "Barcode scanner could not start.")
+        }
+}
+
 private fun saveProducts(context: Context, products: List<Product>) {
     val previousProducts = loadProducts(context)
     notifyStockChanges(context, previousProducts, products)
@@ -223,6 +238,7 @@ private fun saveProducts(context: Context, products: List<Product>) {
             put("sellingPrice", product.sellingPrice)
             put("stock", product.stock)
             put("expiryDate", product.expiryDate)
+            put("barcode", product.barcode)
         })
     }
     context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
@@ -361,6 +377,10 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
     var showAddProduct by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableIntStateOf(-1) }
     var deletingIndex by remember { mutableIntStateOf(-1) }
+    var barcodeError by remember { mutableStateOf<String?>(null) }
+    val scanBarcode: ((String) -> Unit) -> Unit = { onResult ->
+        launchBarcodeScanner(context, onResult) { barcodeError = it }
+    }
 
     Scaffold(
         containerColor = Bg,
@@ -418,6 +438,7 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                 products = products,
                 sales = sales,
                 modifier = Modifier.padding(padding),
+                onScanBarcode = scanBarcode,
                 onSaveSale = { sale ->
                     sale.items.forEach { item ->
                         val productIndex = products.indexOfFirst { it.name == item.productName }
@@ -468,6 +489,7 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
 
     if (showAddProduct) {
         ProductDialog(
+            onScanBarcode = scanBarcode,
             onDismiss = { showAddProduct = false },
             onSave = { product ->
                 products.add(product)
@@ -480,6 +502,7 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
     if (editingIndex in products.indices) {
         ProductDialog(
             initialProduct = products[editingIndex],
+            onScanBarcode = scanBarcode,
             onDismiss = { editingIndex = -1 },
             onSave = { updated ->
                 products[editingIndex] = updated
@@ -1656,6 +1679,7 @@ private fun BillingScreen(
     products: List<Product>,
     sales: List<Sale>,
     modifier: Modifier = Modifier,
+    onScanBarcode: (((String) -> Unit) -> Unit),
     onSaveSale: (Sale) -> Unit
 ) {
     val quantities = remember { mutableStateMapOf<Int, Int>() }
@@ -1665,6 +1689,7 @@ private fun BillingScreen(
     val total = selectedItems.entries.sumOf { (index, quantity) ->
         products[index].sellingPrice * quantity
     }
+    var scanMessage by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1676,6 +1701,29 @@ private fun BillingScreen(
                 fontWeight = FontWeight.Bold)
             Text("Select products and quantities to create a bill.",
                 color = Color.Gray, fontSize = 13.sp)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    scanMessage = "Opening scanner…"
+                    onScanBarcode { value ->
+                        val index = products.indexOfFirst { it.barcode.equals(value, ignoreCase = true) }
+                        if (index < 0) {
+                            scanMessage = "No product found for barcode: $value"
+                        } else if ((quantities[index] ?: 0) >= products[index].stock) {
+                            scanMessage = "No more stock available for ${products[index].name}."
+                        } else {
+                            quantities[index] = (quantities[index] ?: 0) + 1
+                            scanMessage = "Added ${products[index].name} to bill."
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Scan Product Barcode")
+            }
+            scanMessage?.let { Text(it, color = Blue, fontSize = 12.sp) }
         }
 
         if (products.isEmpty()) {
@@ -1787,6 +1835,7 @@ private fun BillingScreen(
 @Composable
 private fun ProductDialog(
     initialProduct: Product? = null,
+    onScanBarcode: (((String) -> Unit) -> Unit),
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
@@ -1811,6 +1860,9 @@ private fun ProductDialog(
     }
     var expiryDate by remember(initialProduct) {
         mutableStateOf(initialProduct?.expiryDate ?: "")
+    }
+    var barcode by remember(initialProduct) {
+        mutableStateOf(initialProduct?.barcode ?: "")
     }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -1879,6 +1931,18 @@ private fun ProductDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    barcode,
+                    { barcode = it },
+                    label = { Text("Barcode (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = {
+                        IconButton(onClick = { onScanBarcode { barcode = it } }) {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan barcode")
+                        }
+                    }
+                )
                 error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
@@ -1899,7 +1963,7 @@ private fun ProductDialog(
                     else -> null
                 }
                 if (error == null) {
-                    onSave(Product(name.trim(), category.trim(), buy!!, sell!!, quantity!!, expiryDate.trim()))
+                    onSave(Product(name.trim(), category.trim(), buy!!, sell!!, quantity!!, expiryDate.trim(), barcode.trim()))
                 }
             }) {
                 Text(if (initialProduct == null) "Save Product" else "Update Product")
