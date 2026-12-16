@@ -1,6 +1,12 @@
 package com.smartdukaan.app
 
 import android.app.Activity
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -124,7 +130,68 @@ private fun loadProducts(context: Context): List<Product> {
     }
 }
 
+
+private const val STOCK_ALERT_CHANNEL = "smart_dukaan_stock_alerts"
+
+private fun notifyStockChanges(
+    context: Context,
+    previousProducts: List<Product>,
+    updatedProducts: List<Product>
+) {
+    if (Build.VERSION.SDK_INT >= 33 &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED
+    ) return
+
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val channel = NotificationChannel(
+            STOCK_ALERT_CHANNEL,
+            "Stock alerts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Alerts when products become low or run out of stock."
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    val previousByName = previousProducts.associateBy { it.name.trim().lowercase(Locale.ROOT) }
+    updatedProducts.forEach { product ->
+        val oldStock = previousByName[product.name.trim().lowercase(Locale.ROOT)]?.stock
+        val title: String
+        val message: String
+        when {
+            product.stock == 0 && oldStock != 0 -> {
+                title = "Out of Stock"
+                message = "${product.name} has run out of stock."
+            }
+            product.stock in 1..5 && (oldStock == null || oldStock > 5) -> {
+                title = "Low Stock Alert"
+                message = "${product.name}: only ${product.stock} left."
+            }
+            else -> return@forEach
+        }
+
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, STOCK_ALERT_CHANNEL)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(context)
+        }
+        builder
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(Notification.BigTextStyle().bigText(message))
+            .setAutoCancel(true)
+            .setPriority(Notification.PRIORITY_HIGH)
+        manager.notify(product.name.hashCode(), builder.build())
+    }
+}
+
 private fun saveProducts(context: Context, products: List<Product>) {
+    val previousProducts = loadProducts(context)
+    notifyStockChanges(context, previousProducts, products)
     val array = JSONArray()
     products.forEach { product ->
         array.put(JSONObject().apply {
@@ -189,6 +256,11 @@ private fun saveSales(context: Context, sales: List<Sale>) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
+        }
         setContent {
             MaterialTheme {
                 SmartDukaanApp()
