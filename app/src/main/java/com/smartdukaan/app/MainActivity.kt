@@ -92,6 +92,7 @@ private fun saveCustomers(context: Context, customers: List<Customer>) {
     }
     context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
         .edit().putString("customers", array.toString()).apply()
+    CloudBackup.push(context, "customers")
 }
 
 private fun loadProducts(context: Context): List<Product> {
@@ -129,6 +130,7 @@ private fun saveProducts(context: Context, products: List<Product>) {
     }
     context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
         .edit().putString("products", array.toString()).apply()
+    CloudBackup.push(context, "products")
 }
 
 private fun loadSales(context: Context): List<Sale> {
@@ -174,6 +176,7 @@ private fun saveSales(context: Context, sales: List<Sale>) {
     }
     context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
         .edit().putString("sales", array.toString()).apply()
+    CloudBackup.push(context, "sales")
 }
 
 class MainActivity : ComponentActivity() {
@@ -188,7 +191,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun DashboardApp(onSignOut: () -> Unit) {
+private fun DashboardApp(uid: String, onSignOut: () -> Unit) {
     val context = LocalContext.current
     val products = remember {
         mutableStateListOf<Product>().apply {
@@ -204,6 +207,52 @@ private fun DashboardApp(onSignOut: () -> Unit) {
         mutableStateListOf<Customer>().apply {
             addAll(loadCustomers(context))
         }
+    }
+
+    var backupState by remember(uid) { mutableStateOf("syncing") }
+    var backupError by remember(uid) { mutableStateOf<String?>(null) }
+    var syncAttempt by remember(uid) { mutableIntStateOf(0) }
+
+    LaunchedEffect(uid, syncAttempt) {
+        backupState = "syncing"
+        backupError = null
+        CloudBackup.sync(context, uid) { error ->
+            if (error == null) {
+                products.clear()
+                products.addAll(loadProducts(context))
+                customers.clear()
+                customers.addAll(loadCustomers(context))
+                sales.clear()
+                sales.addAll(loadSales(context))
+                backupState = "ready"
+            } else {
+                backupError = error
+                backupState = "error"
+            }
+        }
+    }
+
+    if (backupState != "ready") {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            if (backupState == "syncing") {
+                CircularProgressIndicator(color = Blue)
+                Spacer(Modifier.height(16.dp))
+                Text("Securing your shop data…", color = Navy, fontWeight = FontWeight.Bold)
+                Text("Please keep the app open.", color = Color.Gray)
+            } else {
+                Text("Cloud backup could not sync", color = Navy, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text(backupError ?: "Check your internet connection and try again.",
+                    color = Color.Gray)
+                Spacer(Modifier.height(16.dp))
+                Button(onClick = { syncAttempt++ }) { Text("Try Again") }
+            }
+        }
+        return
     }
 
     var selected by remember { mutableIntStateOf(0) }
@@ -388,7 +437,13 @@ fun SmartDukaanApp() {
     }
 
     if (currentUser != null) {
-        DashboardApp(onSignOut = { auth.signOut() })
+        DashboardApp(
+            uid = currentUser!!.uid,
+            onSignOut = {
+                CloudBackup.clearSession()
+                auth.signOut()
+            }
+        )
     } else {
         PhoneLoginScreen(
             phoneNumber = phoneNumber,
