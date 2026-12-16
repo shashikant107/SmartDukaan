@@ -56,6 +56,44 @@ private data class Sale(
     val total: Double
 )
 
+private data class Customer(
+    val name: String,
+    val phone: String,
+    val balance: Double
+)
+
+private fun loadCustomers(context: Context): List<Customer> {
+    val saved = context.getSharedPreferences(
+        "smart_dukaan", Context.MODE_PRIVATE
+    ).getString("customers", "[]") ?: "[]"
+    return try {
+        val array = JSONArray(saved)
+        (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            Customer(
+                item.optString("name"),
+                item.optString("phone"),
+                item.optDouble("balance")
+            )
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
+
+private fun saveCustomers(context: Context, customers: List<Customer>) {
+    val array = JSONArray()
+    customers.forEach { customer ->
+        array.put(JSONObject().apply {
+            put("name", customer.name)
+            put("phone", customer.phone)
+            put("balance", customer.balance)
+        })
+    }
+    context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
+        .edit().putString("customers", array.toString()).apply()
+}
+
 private fun loadProducts(context: Context): List<Product> {
     val saved = context.getSharedPreferences(
         "smart_dukaan", Context.MODE_PRIVATE
@@ -162,6 +200,11 @@ private fun DashboardApp(onSignOut: () -> Unit) {
             addAll(loadSales(context))
         }
     }
+    val customers = remember {
+        mutableStateListOf<Customer>().apply {
+            addAll(loadCustomers(context))
+        }
+    }
 
     var selected by remember { mutableIntStateOf(0) }
     var showAddProduct by remember { mutableStateOf(false) }
@@ -239,9 +282,31 @@ private fun DashboardApp(onSignOut: () -> Unit) {
                 }
             )
 
-            else -> MoreScreen(
+            3 -> MoreScreen(
                 modifier = Modifier.padding(padding),
-                onSignOut = onSignOut
+                onSignOut = onSignOut,
+                onCustomers = { selected = 4 }
+            )
+
+            else -> CustomersUdharScreen(
+                customers = customers,
+                modifier = Modifier.padding(padding),
+                onBack = { selected = 3 },
+                onSaveCustomers = {
+                    saveCustomers(context, customers)
+                },
+                onAddCustomer = { customer ->
+                    customers.add(customer)
+                    saveCustomers(context, customers)
+                },
+                onUpdateBalance = { index, newBalance ->
+                    if (index in customers.indices) {
+                        customers[index] = customers[index].copy(
+                            balance = newBalance.coerceAtLeast(0.0)
+                        )
+                        saveCustomers(context, customers)
+                    }
+                }
             )
             }
         }
@@ -546,7 +611,8 @@ private fun PhoneLoginScreen(
 @Composable
 private fun MoreScreen(
     modifier: Modifier = Modifier,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onCustomers: () -> Unit
 ) {
     Column(
         modifier = modifier.fillMaxSize().padding(20.dp),
@@ -558,6 +624,22 @@ private fun MoreScreen(
             shape = RoundedCornerShape(16.dp)
         ) {
             Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Text("Shop Management", color = Navy, fontWeight = FontWeight.Bold)
+                Text(
+                    "Manage customers and track outstanding Udhar.",
+                    color = Color.Gray,
+                    fontSize = 13.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onCustomers,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.People, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Customers & Udhar")
+                }
+                Spacer(Modifier.height(8.dp))
                 Text("Smart Dukaan", color = Navy, fontWeight = FontWeight.Bold)
                 Text("Manage your shop from one place.", color = Color.Gray,
                     fontSize = 13.sp)
@@ -572,6 +654,208 @@ private fun MoreScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CustomersUdharScreen(
+    customers: List<Customer>,
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit,
+    onSaveCustomers: () -> Unit,
+    onAddCustomer: (Customer) -> Unit,
+    onUpdateBalance: (Int, Double) -> Unit
+) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    var actionIndex by remember { mutableIntStateOf(-1) }
+    var actionType by remember { mutableStateOf("credit") }
+    var amountText by remember { mutableStateOf("") }
+    val totalUdhar = customers.sumOf { it.balance }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+            }
+            Column {
+                Text("Customers & Udhar", color = Navy, fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold)
+                Text("${customers.size} customers", color = Color.Gray, fontSize = 12.sp)
+            }
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+            colors = CardDefaults.cardColors(containerColor = Navy),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Total Outstanding Udhar", color = Color.White.copy(alpha = .8f))
+                Text(
+                    "₹ ${String.format(Locale.ROOT, "%.2f", totalUdhar)}",
+                    color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Button(
+            onClick = { showAddDialog = true },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)
+        ) {
+            Icon(Icons.Default.PersonAdd, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Add Customer")
+        }
+        if (customers.isEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().weight(1f).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(Icons.Default.People, contentDescription = null,
+                    tint = Blue, modifier = Modifier.size(44.dp))
+                Spacer(Modifier.height(8.dp))
+                Text("No customers yet", fontWeight = FontWeight.Bold, color = Navy)
+                Text("Add a customer to start tracking Udhar.", color = Color.Gray,
+                    fontSize = 13.sp)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                itemsIndexed(customers) { index, customer ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(customer.name, color = Navy, fontWeight = FontWeight.Bold)
+                                    if (customer.phone.isNotBlank()) {
+                                        Text(customer.phone, color = Color.Gray, fontSize = 12.sp)
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("Balance", color = Color.Gray, fontSize = 11.sp)
+                                    Text(
+                                        "₹ ${String.format(Locale.ROOT, "%.2f", customer.balance)}",
+                                        color = if (customer.balance > 0) Color(0xFFD32F2F)
+                                            else Color(0xFF218838),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        actionIndex = index
+                                        actionType = "credit"
+                                        amountText = ""
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Add Udhar") }
+                                Button(
+                                    onClick = {
+                                        actionIndex = index
+                                        actionType = "payment"
+                                        amountText = ""
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    enabled = customer.balance > 0
+                                ) { Text("Receive Payment") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddDialog) {
+        var name by remember { mutableStateOf("") }
+        var phone by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Add Customer") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = name, onValueChange = { name = it },
+                        label = { Text("Customer name") }, singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = phone, onValueChange = { phone = it.filter(Char::isDigit).take(10) },
+                        label = { Text("Mobile number (optional)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddCustomer(Customer(name.trim(), phone, 0.0))
+                        showAddDialog = false
+                    },
+                    enabled = name.isNotBlank()
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (actionIndex in customers.indices) {
+        val customer = customers[actionIndex]
+        AlertDialog(
+            onDismissRequest = { actionIndex = -1 },
+            title = { Text(if (actionType == "credit") "Add Udhar" else "Receive Payment") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(customer.name)
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("Amount (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true
+                    )
+                    if (actionType == "payment") {
+                        Text("Outstanding: ₹ ${String.format(Locale.ROOT, "%.2f", customer.balance)}",
+                            color = Color.Gray, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val amount = amountText.toDoubleOrNull() ?: 0.0
+                        if (amount > 0.0) {
+                            val updated = if (actionType == "credit")
+                                customer.balance + amount
+                            else (customer.balance - amount).coerceAtLeast(0.0)
+                            onUpdateBalance(actionIndex, updated)
+                            actionIndex = -1
+                        }
+                    },
+                    enabled = (amountText.toDoubleOrNull() ?: 0.0) > 0.0
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { actionIndex = -1 }) { Text("Cancel") }
+            }
+        )
     }
 }
 
