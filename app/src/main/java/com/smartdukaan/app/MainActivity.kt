@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.text.SimpleDateFormat
 import java.util.concurrent.TimeUnit
 import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
@@ -54,7 +55,8 @@ private data class Product(
     val category: String,
     val purchasePrice: Double,
     val sellingPrice: Double,
-    val stock: Int
+    val stock: Int,
+    val expiryDate: String = ""
 )
 
 private data class SaleItem(
@@ -122,7 +124,8 @@ private fun loadProducts(context: Context): List<Product> {
                 item.optString("category"),
                 item.optDouble("purchasePrice"),
                 item.optDouble("sellingPrice"),
-                item.optInt("stock")
+                item.optInt("stock"),
+                item.optString("expiryDate")
             )
         }
     } catch (_: Exception) {
@@ -132,6 +135,25 @@ private fun loadProducts(context: Context): List<Product> {
 
 
 private const val STOCK_ALERT_CHANNEL = "smart_dukaan_stock_alerts"
+
+private fun daysUntilExpiry(value: String): Long? {
+    if (value.isBlank()) return null
+    return try {
+        val formatter = SimpleDateFormat("dd/MM/yyyy", Locale.US).apply {
+            isLenient = false
+        }
+        val expiry = formatter.parse(value) ?: return null
+        val today = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.time
+        TimeUnit.MILLISECONDS.toDays(expiry.time - today.time)
+    } catch (_: Exception) {
+        null
+    }
+}
 
 private fun notifyStockChanges(
     context: Context,
@@ -200,6 +222,7 @@ private fun saveProducts(context: Context, products: List<Product>) {
             put("purchasePrice", product.purchasePrice)
             put("sellingPrice", product.sellingPrice)
             put("stock", product.stock)
+            put("expiryDate", product.expiryDate)
         })
     }
     context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
@@ -1205,6 +1228,10 @@ private fun HomeScreen(
 ) {
     val lowStockProducts = products.filter { it.stock <= 5 }.sortedBy { it.stock }
     val lowStock = lowStockProducts.size
+    val expiryProducts = products.mapNotNull { product ->
+        daysUntilExpiry(product.expiryDate)?.let { days -> product to days }
+    }.filter { (_, days) -> days <= 7 }
+        .sortedBy { it.second }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1324,6 +1351,55 @@ private fun HomeScreen(
                             Text("And ${lowStockProducts.size - 5} more…", color = Color.Gray, fontSize = 12.sp)
                         }
                     }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (expiryProducts.isEmpty()) Color(0xFFE8F5E9) else Color(0xFFFFEBEE)
+                ),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Event, contentDescription = null,
+                            tint = if (expiryProducts.isEmpty()) Color(0xFF218838) else Color(0xFFD32F2F))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (expiryProducts.isEmpty()) "Expiry Dates Healthy" else "Expiry Date Alerts",
+                            color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (expiryProducts.isEmpty()) {
+                        Text("No products are expired or expiring in the next 7 days.",
+                            color = Color.Gray, fontSize = 13.sp)
+                    } else {
+                        expiryProducts.take(5).forEach { (product, days) ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(product.name, color = Navy, fontWeight = FontWeight.Medium)
+                                Text(
+                                    when {
+                                        days < 0 -> "Expired"
+                                        days == 0L -> "Expires today"
+                                        else -> "In $days day(s)"
+                                    },
+                                    color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (expiryProducts.size > 5) {
+                            Text("And ${expiryProducts.size - 5} more…",
+                                color = Color.Gray, fontSize = 12.sp)
+                        }
+                    }
+                    Text("Add expiry dates while adding or editing products.",
+                        color = Color.Gray, fontSize = 12.sp)
                 }
             }
         }
@@ -1733,6 +1809,9 @@ private fun ProductDialog(
     var stock by remember(initialProduct) {
         mutableStateOf(initialProduct?.stock?.toString() ?: "")
     }
+    var expiryDate by remember(initialProduct) {
+        mutableStateOf(initialProduct?.expiryDate ?: "")
+    }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -1792,6 +1871,14 @@ private fun ProductDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedTextField(
+                    expiryDate,
+                    { expiryDate = it },
+                    label = { Text("Expiry date (DD/MM/YYYY)") },
+                    placeholder = { Text("Optional") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                 }
@@ -1807,10 +1894,12 @@ private fun ProductDialog(
                     buy == null || buy < 0 -> "Enter a valid purchase price."
                     sell == null || sell < 0 -> "Enter a valid selling price."
                     quantity == null || quantity < 0 -> "Enter a valid stock quantity."
+                    expiryDate.isNotBlank() && daysUntilExpiry(expiryDate) == null ->
+                        "Enter a valid expiry date as DD/MM/YYYY."
                     else -> null
                 }
                 if (error == null) {
-                    onSave(Product(name.trim(), category.trim(), buy!!, sell!!, quantity!!))
+                    onSave(Product(name.trim(), category.trim(), buy!!, sell!!, quantity!!, expiryDate.trim()))
                 }
             }) {
                 Text(if (initialProduct == null) "Save Product" else "Update Product")
