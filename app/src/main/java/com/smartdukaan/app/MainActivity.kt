@@ -4,6 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +34,10 @@ import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.common.api.ApiException
 
 private val Navy = Color(0xFF142D52)
 private val Blue = Color(0xFF2878E5)
@@ -192,7 +198,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun DashboardApp(uid: String, onSignOut: () -> Unit) {
+private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () -> Unit) {
     val context = LocalContext.current
     val products = remember {
         mutableStateListOf<Product>().apply {
@@ -337,7 +343,8 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit) {
                 modifier = Modifier.padding(padding),
                 auth = FirebaseAuth.getInstance(),
                 onSignOut = onSignOut,
-                onCustomers = { selected = 4 }
+                onCustomers = { selected = 4 },
+                onLinkGoogle = onLinkGoogle
             )
 
             else -> CustomersUdharScreen(
@@ -434,6 +441,49 @@ fun SmartDukaanApp() {
     var password by remember { mutableStateOf("") }
     var emailBusy by remember { mutableStateOf(false) }
 
+    val googleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            try {
+                val account = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+                    .getResult(ApiException::class.java)
+                val token = account.idToken
+                if (token.isNullOrBlank()) {
+                    errorMessage = "Google did not return an ID token. Check Firebase OAuth setup."
+                } else {
+                    val credential = GoogleAuthProvider.getCredential(token, null)
+                    val existingUser = auth.currentUser
+                    val authTask = if (existingUser != null) {
+                        existingUser.linkWithCredential(credential)
+                    } else {
+                        auth.signInWithCredential(credential)
+                    }
+                    authTask.addOnCompleteListener(activity) { task ->
+                        if (!task.isSuccessful) {
+                            errorMessage = task.exception?.localizedMessage
+                                ?: "Google sign-in or account linking failed."
+                        } else {
+                            errorMessage = null
+                        }
+                    }
+                }
+            } catch (exception: ApiException) {
+                errorMessage = exception.localizedMessage ?: "Google sign-in was not completed."
+            }
+        } else {
+            errorMessage = "Google sign-in cancelled."
+        }
+    }
+
+    val launchGoogleSignIn = {
+        val options = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestIdToken(activity.getString(R.string.default_web_client_id))
+            .requestEmail()
+            .build()
+        googleLauncher.launch(GoogleSignIn.getClient(activity, options).signInIntent)
+    }
+
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             currentUser = firebaseAuth.currentUser
@@ -448,7 +498,8 @@ fun SmartDukaanApp() {
             onSignOut = {
                 CloudBackup.clearSession()
                 auth.signOut()
-            }
+            },
+            onLinkGoogle = launchGoogleSignIn
         )
     } else if (showEmailLogin) {
         EmailLoginScreen(
@@ -474,7 +525,8 @@ fun SmartDukaanApp() {
                         }
                 }
             },
-            onPhoneLogin = { showEmailLogin = false; errorMessage = null }
+            onPhoneLogin = { showEmailLogin = false; errorMessage = null },
+            onGoogleLogin = launchGoogleSignIn
         )
     } else {
         PhoneLoginScreen(
@@ -559,7 +611,8 @@ fun SmartDukaanApp() {
                 otp = ""
                 errorMessage = null
             },
-            onEmailLogin = { showEmailLogin = true; errorMessage = null }
+            onEmailLogin = { showEmailLogin = true; errorMessage = null },
+            onGoogleLogin = launchGoogleSignIn
         )
     }
 }
@@ -577,7 +630,8 @@ private fun PhoneLoginScreen(
     onSendCode: () -> Unit,
     onVerifyCode: () -> Unit,
     onChangeNumber: () -> Unit,
-    onEmailLogin: () -> Unit
+    onEmailLogin: () -> Unit,
+    onGoogleLogin: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -712,7 +766,8 @@ private fun EmailLoginScreen(
     busy: Boolean,
     errorMessage: String?,
     onLogin: () -> Unit,
-    onPhoneLogin: () -> Unit
+    onPhoneLogin: () -> Unit,
+    onGoogleLogin: () -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -741,6 +796,9 @@ private fun EmailLoginScreen(
             Spacer(Modifier.height(10.dp))
             Text(errorMessage, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
         }
+        OutlinedButton(onClick = onGoogleLogin, modifier = Modifier.fillMaxWidth()) {
+            Text("Continue with Google")
+        }
         TextButton(onClick = onPhoneLogin) { Text("Back to phone login") }
     }
 }
@@ -750,7 +808,8 @@ private fun MoreScreen(
     modifier: Modifier = Modifier,
     auth: FirebaseAuth,
     onSignOut: () -> Unit,
-    onCustomers: () -> Unit
+    onCustomers: () -> Unit,
+    onLinkGoogle: () -> Unit
 ) {
     var showEmailLink by remember { mutableStateOf(false) }
     var linkEmail by remember { mutableStateOf("") }
@@ -792,6 +851,10 @@ private fun MoreScreen(
                     Icon(Icons.Default.Email, null)
                     Spacer(Modifier.width(8.dp))
                     Text("Set up email login")
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onLinkGoogle, modifier = Modifier.fillMaxWidth()) {
+                    Text("Link Google account")
                 }
                 Spacer(Modifier.height(8.dp))
                 Text("Smart Dukaan", color = Navy, fontWeight = FontWeight.Bold)
