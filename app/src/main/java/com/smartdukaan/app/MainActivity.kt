@@ -1582,7 +1582,7 @@ private fun shareSupplierPurchaseReceipt(context: Context, supplier: Supplier, p
     val shopName = prefs.getString("invoice_shop_name", "Nandi") ?: "Nandi"
     val shopPhone = prefs.getString("invoice_shop_phone", "8197536107") ?: "8197536107"
     val shopAddress = prefs.getString("invoice_shop_address", "Devara-Gennur, Karnataka - 586125") ?: "Devara-Gennur, Karnataka - 586125"
-    val balanceAfter = (supplier.purchases.sumOf { it.amount } - supplier.purchases.sumOf { it.paid } - supplier.payments.sumOf { it.amount }).coerceAtLeast(0.0)
+    val balanceAfter = (supplier.purchases.sumOf { it.amount } + purchase.amount - supplier.purchases.sumOf { it.paid } - purchase.paid - supplier.payments.sumOf { it.amount }).coerceAtLeast(0.0)
     val document = PdfDocument()
     try {
         val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
