@@ -94,7 +94,7 @@ private data class Sale(
 
 private data class Customer(val name: String, val phone: String, val balance: Double)
 private data class Expense(val createdAt: Long, val category: String, val amount: Double, val note: String = "")
-private data class SupplierPurchase(val createdAt: Long, val amount: Double, val paid: Double, val note: String = "")
+private data class SupplierPurchase(val createdAt: Long, val amount: Double, val paid: Double, val note: String = "", val dueAt: Long = 0L)
 private data class SupplierPayment(val createdAt: Long, val amount: Double, val note: String = "")
 private data class Supplier(val name: String, val phone: String, val purchases: List<SupplierPurchase> = emptyList(), val payments: List<SupplierPayment> = emptyList())
 
