@@ -46,6 +46,8 @@ import com.google.android.gms.auth.api.signin.GoogleSignIn
 import com.google.android.gms.auth.api.signin.GoogleSignInOptions
 import com.google.android.gms.common.api.ApiException
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 
 private val Navy = Color(0xFF10243E)
 private val Blue = Color(0xFF246BCE)
@@ -217,15 +219,32 @@ private fun notifyStockChanges(
 }
 
 private fun launchBarcodeScanner(context: Context, onResult: (String) -> Unit, onError: (String) -> Unit) {
-    GmsBarcodeScanning.getClient(context).startScan()
-        .addOnSuccessListener { barcode ->
-            barcode.rawValue?.takeIf { it.isNotBlank() }?.let(onResult)
-                ?: onError("No barcode was detected.")
-        }
-        .addOnCanceledListener { }
-        .addOnFailureListener { error ->
-            onError(error.localizedMessage ?: "Barcode scanner could not start.")
-        }
+    try {
+        val scanner = GmsBarcodeScanning.getClient(context)
+        val request = ModuleInstallRequest.newBuilder()
+            .addApi(scanner)
+            .build()
+
+        ModuleInstall.getClient(context).installModules(request)
+            .addOnSuccessListener {
+                scanner.startScan()
+                    .addOnSuccessListener { barcode ->
+                        barcode.rawValue?.takeIf { it.isNotBlank() }?.let(onResult)
+                            ?: onError("No barcode was detected. Try again.")
+                    }
+                    .addOnCanceledListener {
+                        onError("Barcode scanning was cancelled.")
+                    }
+                    .addOnFailureListener { error ->
+                        onError("Scanner could not open: ${error.localizedMessage ?: "Check Google Play services."}")
+                    }
+            }
+            .addOnFailureListener { error ->
+                onError("Google scanner module could not install: ${error.localizedMessage ?: "Update Google Play services and try again."}")
+            }
+    } catch (error: Exception) {
+        onError("Scanner error: ${error.localizedMessage ?: "Update Google Play services and try again."}")
+    }
 }
 
 private fun saveProducts(context: Context, products: List<Product>) {
@@ -399,8 +418,8 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
     var editingIndex by remember { mutableIntStateOf(-1) }
     var deletingIndex by remember { mutableIntStateOf(-1) }
     var barcodeError by remember { mutableStateOf<String?>(null) }
-    val scanBarcode: ((String) -> Unit) -> Unit = { onResult ->
-        launchBarcodeScanner(context, onResult) { barcodeError = it }
+    val scanBarcode: ((String) -> Unit, (String) -> Unit) -> Unit = { onResult, onError ->
+        launchBarcodeScanner(context, onResult, onError)
     }
 
     Scaffold(
@@ -1710,7 +1729,7 @@ private fun BillingScreen(
     products: List<Product>,
     sales: List<Sale>,
     modifier: Modifier = Modifier,
-    onScanBarcode: (((String) -> Unit) -> Unit),
+    onScanBarcode: ((String) -> Unit, (String) -> Unit) -> Unit,
     onSaveSale: (Sale) -> Unit
 ) {
     val quantities = remember { mutableStateMapOf<Int, Int>() }
@@ -1736,17 +1755,20 @@ private fun BillingScreen(
             OutlinedButton(
                 onClick = {
                     scanMessage = "Opening scanner…"
-                    onScanBarcode { value ->
-                        val index = products.indexOfFirst { it.barcode.equals(value, ignoreCase = true) }
-                        if (index < 0) {
-                            scanMessage = "No product found for barcode: $value"
-                        } else if ((quantities[index] ?: 0) >= products[index].stock) {
-                            scanMessage = "No more stock available for ${products[index].name}."
-                        } else {
-                            quantities[index] = (quantities[index] ?: 0) + 1
-                            scanMessage = "Added ${products[index].name} to bill."
-                        }
-                    }
+                    onScanBarcode(
+                        { value ->
+                            val index = products.indexOfFirst { it.barcode.equals(value, ignoreCase = true) }
+                            if (index < 0) {
+                                scanMessage = "No product found for barcode: $value"
+                            } else if ((quantities[index] ?: 0) >= products[index].stock) {
+                                scanMessage = "No more stock available for ${products[index].name}."
+                            } else {
+                                quantities[index] = (quantities[index] ?: 0) + 1
+                                scanMessage = "Added ${products[index].name} to bill."
+                            }
+                        },
+                        { message -> scanMessage = message }
+                    )
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1969,7 +1991,7 @@ private fun ProductDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     trailingIcon = {
-                        IconButton(onClick = { onScanBarcode { barcode = it } }) {
+                        IconButton(onClick = { onScanBarcode({ barcode = it }, { message -> error = message }) }) {
                             Icon(Icons.Default.QrCodeScanner, contentDescription = "Scan barcode")
                         }
                     }
