@@ -83,7 +83,9 @@ private data class SaleItem(
 private data class Sale(
     val createdAt: Long,
     val items: List<SaleItem>,
-    val total: Double
+    val total: Double,
+    val customerName: String = "",
+    val customerPhone: String = ""
 )
 
 private data class Customer(
@@ -293,7 +295,7 @@ private fun loadSales(context: Context): List<Sale> {
                     item.optDouble("unitPrice")
                 )
             }
-            Sale(obj.optLong("createdAt"), items, obj.optDouble("total"))
+            Sale(obj.optLong("createdAt"), items, obj.optDouble("total"), obj.optString("customerName"), obj.optString("customerPhone"))
         }
     } catch (_: Exception) {
         emptyList()
@@ -315,6 +317,8 @@ private fun saveSales(context: Context, sales: List<Sale>) {
             put("createdAt", sale.createdAt)
             put("items", items)
             put("total", sale.total)
+            put("customerName", sale.customerName)
+            put("customerPhone", sale.customerPhone)
         })
     }
     context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
@@ -350,6 +354,8 @@ private fun shareSaleInvoice(context: Context, sale: Sale) {
         line("NON-GST INVOICE", bold)
         line("Date: " + SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(java.util.Date(sale.createdAt)))
         line("Invoice ID: SD-" + sale.createdAt)
+        if (sale.customerName.isNotBlank()) line("Customer: ${sale.customerName}")
+        if (sale.customerPhone.isNotBlank()) line("Customer phone: ${sale.customerPhone}")
         y += 12f
         line("Product                         Qty       Rate         Amount", bold)
         canvas.drawLine(42f, y - 8f, 553f, y - 8f, paint)
@@ -1880,6 +1886,8 @@ private fun BillingScreen(
         products[index].sellingPrice * quantity
     }
     var scanMessage by remember { mutableStateOf<String?>(null) }
+    var customerName by remember { mutableStateOf("") }
+    var customerPhone by remember { mutableStateOf("") }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -1971,6 +1979,21 @@ private fun BillingScreen(
                     shape = RoundedCornerShape(16.dp)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("Bill Total", color = Navy, fontWeight = FontWeight.Bold)
+                        OutlinedTextField(
+                            value = customerName,
+                            onValueChange = { customerName = it },
+                            label = { Text("Customer name (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = customerPhone,
+                            onValueChange = { customerPhone = it.filter { ch -> ch.isDigit() || ch == '+' }.take(15) },
+                            label = { Text("Customer phone (optional)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         Text("₹${money(total)}", color = Navy, fontSize = 28.sp,
                             fontWeight = FontWeight.ExtraBold)
                         Button(
@@ -1980,8 +2003,10 @@ private fun BillingScreen(
                                         products[index].sellingPrice)
                                 }
                                 if (items.isNotEmpty()) {
-                                    onSaveSale(Sale(System.currentTimeMillis(), items, total))
+                                    onSaveSale(Sale(System.currentTimeMillis(), items, total, customerName.trim(), customerPhone.trim()))
                                     quantities.clear()
+                                    customerName = ""
+                                    customerPhone = ""
                                 }
                             },
                             enabled = selectedItems.isNotEmpty(),
