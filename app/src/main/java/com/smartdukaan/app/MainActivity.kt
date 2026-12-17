@@ -1715,6 +1715,35 @@ private fun SupplierManagementScreen(
                     }
                 }
             }
+            if (suppliers.isNotEmpty()) {
+                item {
+                    val transactions = suppliers.flatMap { supplier ->
+                        supplier.purchases.map { purchase ->
+                            Triple(purchase.createdAt, "Purchase • ${supplier.name}", "Amount ₹${money(purchase.amount)} • Paid ₹${money(purchase.paid)}" + if (purchase.note.isBlank()) "" else " • ${purchase.note}")
+                        } + supplier.payments.map { payment ->
+                            Triple(payment.createdAt, "Payment • ${supplier.name}", "Paid ₹${money(payment.amount)}" + if (payment.note.isBlank()) "" else " • ${payment.note}")
+                        }
+                    }.sortedByDescending { it.first }.take(30)
+                    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text("Supplier transaction history", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            if (transactions.isEmpty()) {
+                                Text("No supplier transactions recorded yet.", color = Color.Gray, fontSize = 12.sp)
+                            } else {
+                                transactions.forEachIndexed { index, transaction ->
+                                    if (index > 0) HorizontalDivider(color = Color(0xFFE5EAF2))
+                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text(transaction.second, color = Navy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                        Text(SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(transaction.first)), color = Color.Gray, fontSize = 11.sp)
+                                        Text(transaction.third, color = Teal, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                            Text("Showing the latest 30 purchases and payments across all suppliers.", color = Color.Gray, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
