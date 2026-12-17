@@ -1620,7 +1620,19 @@ private fun SupplierManagementScreen(
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Recent supplier payment history", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("Supplier payment summary", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(Modifier.weight(1f).background(SoftBlue, RoundedCornerShape(10.dp)).padding(12.dp)) {
+                                    Text("Total paid", color = Color.Gray, fontSize = 11.sp)
+                                    Text("₹" + money(totalPaid), color = Teal, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                }
+                                Column(Modifier.weight(1f).background(Color(0xFFFFF5E8), RoundedCornerShape(10.dp)).padding(12.dp)) {
+                                    Text("Total pending", color = Color.Gray, fontSize = 11.sp)
+                                    Text("₹" + money(totalPending), color = Color(0xFFD07818), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                }
+                            }
+                            HorizontalDivider(color = Color(0xFFE5EAF2))
+                            Text("Recent supplier payment history", color = Navy, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             paymentHistory.forEach { entry ->
                                 val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(entry.createdAt))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
