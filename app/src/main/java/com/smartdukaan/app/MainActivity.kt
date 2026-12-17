@@ -15,6 +15,11 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
 import java.io.File
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -137,6 +142,63 @@ private fun loadExpenses(context: Context): List<Expense> {
     val raw = context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE).getString("expenses", "[]") ?: "[]"
     return try { val a = JSONArray(raw); (0 until a.length()).map { val o = a.getJSONObject(it); Expense(o.optLong("createdAt"), o.optString("category"), o.optDouble("amount"), o.optString("note")) } } catch (_: Exception) { emptyList() }
 }
+private const val SUPPLIER_DUE_CHANNEL = "smart_dukaan_supplier_due"
+private const val SUPPLIER_DUE_WORK = "smart_dukaan_supplier_due_daily"
+
+class SupplierDueReminderWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+    override fun doWork(): Result {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return Result.success()
+        val today = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        val endOfToday = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 23); set(java.util.Calendar.MINUTE, 59)
+            set(java.util.Calendar.SECOND, 59); set(java.util.Calendar.MILLISECOND, 999)
+        }.timeInMillis
+        val startOfToday = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(NotificationChannel(
+                SUPPLIER_DUE_CHANNEL, "Supplier payment reminders", NotificationManager.IMPORTANCE_HIGH
+            ).apply { description = "Reminders for supplier payments due today or overdue." })
+        }
+        val prefs = applicationContext.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
+        loadSuppliers(applicationContext).forEach { supplier ->
+            val pending = (supplier.purchases.sumOf { it.amount } -
+                supplier.purchases.sumOf { it.paid } - supplier.payments.sumOf { it.amount }).coerceAtLeast(0.0)
+            val dueAt = supplier.purchases.filter { it.dueAt > 0L }.minOfOrNull { it.dueAt } ?: return@forEach
+            if (pending <= 0.0 || dueAt > endOfToday) return@forEach
+            val key = "supplier_due_${supplier.name.trim().lowercase(Locale.ROOT).hashCode()}_${today}"
+            if (prefs.getBoolean(key, false)) return@forEach
+            val title = if (dueAt < startOfToday) "Overdue supplier payment" else "Supplier payment due today"
+            val message = "${supplier.name}: Rs. ${money(pending)} pending"
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                Notification.Builder(applicationContext, SUPPLIER_DUE_CHANNEL)
+            else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(applicationContext)
+            }
+            builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title).setContentText(message)
+                .setStyle(Notification.BigTextStyle().bigText(message))
+                .setAutoCancel(true).setPriority(Notification.PRIORITY_HIGH)
+            manager.notify(key.hashCode(), builder.build())
+            prefs.edit().putBoolean(key, true).apply()
+        }
+        return Result.success()
+    }
+}
+
+private fun scheduleSupplierDueReminders(context: Context) {
+    val request = PeriodicWorkRequestBuilder<SupplierDueReminderWorker>(15, TimeUnit.MINUTES).build()
+    WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+        SUPPLIER_DUE_WORK, ExistingPeriodicWorkPolicy.KEEP, request
+    )
+}
+
 private fun saveExpenses(context: Context, expenses: List<Expense>) {
     val a = JSONArray()
     expenses.forEach { e -> a.put(JSONObject().apply { put("createdAt", e.createdAt); put("category", e.category); put("amount", e.amount); put("note", e.note) }) }
@@ -444,6 +506,7 @@ private fun shareSaleInvoice(context: Context, sale: Sale) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        scheduleSupplierDueReminders(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
