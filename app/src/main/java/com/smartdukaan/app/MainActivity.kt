@@ -16,6 +16,8 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
@@ -193,8 +195,13 @@ class SupplierDueReminderWorker(context: Context, params: WorkerParameters) : Wo
 }
 
 private fun scheduleSupplierDueReminders(context: Context) {
+    val workManager = WorkManager.getInstance(context)
+    val immediateRequest = OneTimeWorkRequestBuilder<SupplierDueReminderWorker>().build()
+    workManager.enqueueUniqueWork(
+        SUPPLIER_DUE_WORK + "_immediate", ExistingWorkPolicy.KEEP, immediateRequest
+    )
     val request = PeriodicWorkRequestBuilder<SupplierDueReminderWorker>(15, TimeUnit.MINUTES).build()
-    WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+    workManager.enqueueUniquePeriodicWork(
         SUPPLIER_DUE_WORK, ExistingPeriodicWorkPolicy.KEEP, request
     )
 }
