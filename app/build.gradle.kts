@@ -13,8 +13,8 @@ android {
         applicationId = "com.smartdukaan.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.6"
+        versionCode = 9
+        versionName = "1.7"
     }
 
     compileOptions {
