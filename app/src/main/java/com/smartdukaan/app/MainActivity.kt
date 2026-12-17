@@ -1555,6 +1555,18 @@ private fun HomeScreen(
         set(java.util.Calendar.MILLISECOND, 0)
     }.timeInMillis
     val tomorrowStart = todayStart + TimeUnit.DAYS.toMillis(1)
+    val weekStart = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+        val daysSinceMonday = (get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7
+        add(java.util.Calendar.DAY_OF_YEAR, -daysSinceMonday)
+    }.timeInMillis
+    val weekSales = sales.filter { it.createdAt >= weekStart && it.createdAt < tomorrowStart }
+    val weekRevenue = weekSales.sumOf { it.total }
+    val weekBillCount = weekSales.size
+    val weekItemsCount = weekSales.sumOf { sale -> sale.items.sumOf { it.quantity } }
     val todaySales = sales.filter { it.createdAt >= todayStart && it.createdAt < tomorrowStart }
     val todayRevenue = todaySales.sumOf { it.total }
     val todayBillCount = todaySales.size
@@ -1641,6 +1653,26 @@ private fun HomeScreen(
                             color = Color.White.copy(alpha = .75f), fontSize = 10.sp
                         )
                     }
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                    Text("This Week's Sales", color = Navy, fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text("₹ ${money(weekRevenue)}", color = Navy, fontSize = 27.sp,
+                        fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text("$weekBillCount bill(s) • $weekItemsCount item(s) sold",
+                        color = Color.Gray, fontSize = 13.sp)
+                    Text("Week starts Monday • Updated live",
+                        color = Color.Gray, fontSize = 11.sp)
                 }
             }
         }
