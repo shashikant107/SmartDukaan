@@ -1463,9 +1463,11 @@ private fun SupplierManagementScreen(
     var paymentNote by remember { mutableStateOf("") }
     var paymentError by remember { mutableStateOf<String?>(null) }
     var paymentMenu by remember { mutableStateOf(false) }
+    var supplierSearch by remember { mutableStateOf("") }
     var supplierError by remember { mutableStateOf<String?>(null) }
     var purchaseError by remember { mutableStateOf<String?>(null) }
     var supplierMenu by remember { mutableStateOf(false) }
+    val filteredSuppliers = suppliers.filter { it.name.contains(supplierSearch.trim(), ignoreCase = true) || it.phone.contains(supplierSearch.trim(), ignoreCase = true) }
     val totalPending = suppliers.sumOf { s -> (s.purchases.sumOf { it.amount } - s.purchases.sumOf { it.paid } - s.payments.sumOf { it.amount }).coerceAtLeast(0.0) }
     val totalPurchases = suppliers.sumOf { s -> s.purchases.sumOf { it.amount } }
     val totalPaid = suppliers.sumOf { s -> s.purchases.sumOf { it.paid } + s.payments.sumOf { it.amount } }
@@ -1598,9 +1600,26 @@ private fun SupplierManagementScreen(
                     }
                 }
             }
-            item { Text("Your suppliers", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+            item {
+                Text("Your suppliers", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                OutlinedTextField(
+                    value = supplierSearch,
+                    onValueChange = { supplierSearch = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Search by supplier name or phone") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search suppliers") },
+                    trailingIcon = {
+                        if (supplierSearch.isNotEmpty()) IconButton(onClick = { supplierSearch = "" }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear search")
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
+                )
+            }
             if (suppliers.isEmpty()) item { Text("No suppliers added yet.", color = Color.Gray) }
-            itemsIndexed(suppliers) { _, supplier ->
+            else if (filteredSuppliers.isEmpty()) item { Text("No suppliers match your search.", color = Color.Gray) }
+            itemsIndexed(filteredSuppliers) { _, supplier ->
                 val purchased = supplier.purchases.sumOf { it.amount }
                 val paid = supplier.purchases.sumOf { it.paid } + supplier.payments.sumOf { it.amount }
                 val pending = (purchased - paid).coerceAtLeast(0.0)
