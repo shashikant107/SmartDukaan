@@ -1567,6 +1567,22 @@ private fun HomeScreen(
     val weekRevenue = weekSales.sumOf { it.total }
     val weekBillCount = weekSales.size
     val weekItemsCount = weekSales.sumOf { sale -> sale.items.sumOf { it.quantity } }
+    val monthStart = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.DAY_OF_MONTH, 1)
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val monthSales = sales.filter { it.createdAt >= monthStart && it.createdAt < tomorrowStart }
+    val monthRevenue = monthSales.sumOf { it.total }
+    val monthBillCount = monthSales.size
+    val monthItemsCount = monthSales.sumOf { sale -> sale.items.sumOf { it.quantity } }
+    val monthKnownCostItems = monthSales.flatMap { it.items }.filter { it.purchasePrice != null }
+    val monthEstimatedGrossProfit = monthKnownCostItems.sumOf {
+        (it.unitPrice - (it.purchasePrice ?: 0.0)) * it.quantity
+    }
+    val monthHasMissingCost = monthSales.any { sale -> sale.items.any { it.purchasePrice == null } }
     val todaySales = sales.filter { it.createdAt >= todayStart && it.createdAt < tomorrowStart }
     val todayRevenue = todaySales.sumOf { it.total }
     val todayBillCount = todaySales.size
@@ -1672,6 +1688,32 @@ private fun HomeScreen(
                     Text("$weekBillCount bill(s) • $weekItemsCount item(s) sold",
                         color = Color.Gray, fontSize = 13.sp)
                     Text("Week starts Monday • Updated live",
+                        color = Color.Gray, fontSize = 11.sp)
+                }
+            }
+        }
+
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                    Text("This Month's Sales", color = Navy, fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(8.dp))
+                    Text("₹ ${money(monthRevenue)}", color = Navy, fontSize = 27.sp,
+                        fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text("$monthBillCount bill(s) • $monthItemsCount item(s) sold",
+                        color = Color.Gray, fontSize = 13.sp)
+                    Text("Estimated gross profit: ₹ ${money(monthEstimatedGrossProfit)}",
+                        color = Navy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    if (monthHasMissingCost) {
+                        Text("Profit excludes items with missing purchase costs.",
+                            color = Color.Gray, fontSize = 11.sp)
+                    }
+                    Text("Month to date • Updated live",
                         color = Color.Gray, fontSize = 11.sp)
                 }
             }
