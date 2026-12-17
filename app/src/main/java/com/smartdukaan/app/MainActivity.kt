@@ -101,6 +101,7 @@ private data class Sale(
 )
 
 private data class Customer(val name: String, val phone: String, val balance: Double)
+private data class CustomerTransaction(val id: Long, val createdAt: Long, val customerName: String, val customerPhone: String, val type: String, val amount: Double, val note: String = "")
 private data class Expense(val createdAt: Long, val category: String, val amount: Double, val note: String = "")
 private data class SupplierPurchase(val createdAt: Long, val amount: Double, val paid: Double, val note: String = "", val dueAt: Long = 0L)
 private data class SupplierPayment(val createdAt: Long, val amount: Double, val note: String = "")
@@ -254,6 +255,29 @@ private fun saveCustomers(context: Context, customers: List<Customer>) {
     context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
         .edit().putString("customers", array.toString()).apply()
     CloudBackup.push(context, "customers")
+}
+
+private fun loadCustomerTransactions(context: Context): List<CustomerTransaction> {
+    val raw = context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE).getString("customer_transactions", "[]") ?: "[]"
+    return try {
+        val a = JSONArray(raw)
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            CustomerTransaction(o.optLong("id"), o.optLong("createdAt"), o.optString("customerName"), o.optString("customerPhone"), o.optString("type"), o.optDouble("amount"), o.optString("note"))
+        }
+    } catch (_: Exception) { emptyList() }
+}
+
+private fun saveCustomerTransactions(context: Context, transactions: List<CustomerTransaction>) {
+    val a = JSONArray()
+    transactions.forEach { t ->
+        a.put(JSONObject().apply {
+            put("id", t.id); put("createdAt", t.createdAt); put("customerName", t.customerName)
+            put("customerPhone", t.customerPhone); put("type", t.type); put("amount", t.amount); put("note", t.note)
+        })
+    }
+    context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE).edit().putString("customer_transactions", a.toString()).apply()
+    CloudBackup.push(context, "customer_transactions")
 }
 
 private fun loadProducts(context: Context): List<Product> {
@@ -570,6 +594,7 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
         }
     }
     val customers = remember { mutableStateListOf<Customer>().apply { addAll(loadCustomers(context)) } }
+    val customerTransactions = remember { mutableStateListOf<CustomerTransaction>().apply { addAll(loadCustomerTransactions(context)) } }
     val expenses = remember { mutableStateListOf<Expense>().apply { addAll(loadExpenses(context)) } }
     val suppliers = remember { mutableStateListOf<Supplier>().apply { addAll(loadSuppliers(context)) } }
 
@@ -586,6 +611,8 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                 products.addAll(loadProducts(context))
                 customers.clear()
                 customers.addAll(loadCustomers(context))
+                customerTransactions.clear()
+                customerTransactions.addAll(loadCustomerTransactions(context))
                 sales.clear()
                 sales.addAll(loadSales(context))
                 expenses.clear()
@@ -730,10 +757,15 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
             4 -> CustomersUdharScreen(
                 customers = customers,
                 sales = sales,
+                transactions = customerTransactions,
                 modifier = Modifier.padding(padding),
                 onBack = { selected = 3 },
                 onSaveCustomers = {
                     saveCustomers(context, customers)
+                },
+                onAddTransaction = { transaction ->
+                    customerTransactions.add(0, transaction)
+                    saveCustomerTransactions(context, customerTransactions)
                 },
                 onAddCustomer = { customer ->
                     customers.add(customer)
@@ -2567,13 +2599,16 @@ private fun CustomersUdharScreen(
     onBack: () -> Unit,
     onSaveCustomers: () -> Unit,
     onAddCustomer: (Customer) -> Unit,
-    onUpdateBalance: (Int, Double) -> Unit
+    onUpdateBalance: (Int, Double) -> Unit,
+    transactions: List<CustomerTransaction>,
+    onAddTransaction: (CustomerTransaction) -> Unit
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var actionIndex by remember { mutableIntStateOf(-1) }
     var actionType by remember { mutableStateOf("credit") }
     var amountText by remember { mutableStateOf("") }
     var historyCustomer by remember { mutableStateOf<Customer?>(null) }
+    var ledgerCustomer by remember { mutableStateOf<Customer?>(null) }
     val context = LocalContext.current
     val totalUdhar = customers.sumOf { it.balance }
 
@@ -2661,6 +2696,14 @@ private fun CustomersUdharScreen(
                             }
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(
+                                onClick = { ledgerCustomer = customer },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.ReceiptLong, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Udhar & Payment History")
+                            }
+                            OutlinedButton(
                                 onClick = { historyCustomer = customer },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -2708,6 +2751,36 @@ private fun CustomersUdharScreen(
                 }
             }
         }
+    }
+
+    if (ledgerCustomer != null) {
+        val customer = ledgerCustomer!!
+        val entries = transactions.filter { t ->
+            if (customer.phone.isNotBlank()) t.customerPhone == customer.phone
+            else t.customerName.equals(customer.name, ignoreCase = true)
+        }.sortedByDescending { it.createdAt }
+        AlertDialog(
+            onDismissRequest = { ledgerCustomer = null },
+            title = { Text("${customer.name} • Udhar History") },
+            text = {
+                Column(Modifier.heightIn(max = 430.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Current pending: ₹${money(customer.balance)}", color = Navy, fontWeight = FontWeight.Bold)
+                    if (entries.isEmpty()) {
+                        Text("No transaction history recorded yet. Existing balances are preserved; older entries were not stored.", color = Color.Gray)
+                    } else entries.forEach { entry ->
+                        Card(colors = CardDefaults.cardColors(containerColor = Bg)) {
+                            Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                Text(entry.type, color = if (entry.type == "Udhar") Color(0xFFD32F2F) else Teal, fontWeight = FontWeight.Bold)
+                                Text("₹${money(entry.amount)}", color = Navy, fontWeight = FontWeight.SemiBold)
+                                Text(SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(entry.createdAt)), color = Color.Gray, fontSize = 12.sp)
+                                if (entry.note.isNotBlank()) Text(entry.note, color = Color.Gray, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { ledgerCustomer = null }) { Text("Close") } }
+        )
     }
 
     if (historyCustomer != null) {
@@ -2813,10 +2886,20 @@ private fun CustomersUdharScreen(
                     onClick = {
                         val amount = amountText.toDoubleOrNull() ?: 0.0
                         if (amount > 0.0) {
-                            val updated = if (actionType == "credit")
-                                customer.balance + amount
-                            else (customer.balance - amount).coerceAtLeast(0.0)
-                            onUpdateBalance(actionIndex, updated)
+                            val appliedAmount = if (actionType == "credit") amount else amount.coerceAtMost(customer.balance)
+                            if (appliedAmount > 0.0) {
+                                val updated = if (actionType == "credit")
+                                    customer.balance + appliedAmount
+                                else (customer.balance - appliedAmount).coerceAtLeast(0.0)
+                                onUpdateBalance(actionIndex, updated)
+                                val now = System.currentTimeMillis()
+                                onAddTransaction(CustomerTransaction(
+                                    id = now, createdAt = now, customerName = customer.name,
+                                    customerPhone = customer.phone,
+                                    type = if (actionType == "credit") "Udhar" else "Payment",
+                                    amount = appliedAmount
+                                ))
+                            }
                             actionIndex = -1
                         }
                     },
