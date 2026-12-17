@@ -1653,6 +1653,24 @@ private fun SupplierManagementScreen(
                 item {
                     Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text("Supplier-wise pending balance summary", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            suppliers.map { supplier ->
+                                supplier to (supplier.purchases.sumOf { it.amount } - supplier.purchases.sumOf { it.paid } - supplier.payments.sumOf { it.amount }).coerceAtLeast(0.0)
+                            }.sortedByDescending { it.second }.forEach { (supplier, pendingAmount) ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(supplier.name, color = Navy, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                    Text("₹" + money(pendingAmount), color = if (pendingAmount > 0.0) Color(0xFFD07818) else Teal, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                            Text("Sorted from highest to lowest pending balance.", color = Color.Gray, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+            if (suppliers.isNotEmpty()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             Text("Supplier-wise purchase summary", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             suppliers.sortedByDescending { supplier -> supplier.purchases.sumOf { it.amount } }.forEach { supplier ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
