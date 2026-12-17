@@ -79,7 +79,8 @@ private data class Product(
 private data class SaleItem(
     val productName: String,
     val quantity: Int,
-    val unitPrice: Double
+    val unitPrice: Double,
+    val purchasePrice: Double? = null
 )
 
 private data class Sale(
@@ -294,7 +295,8 @@ private fun loadSales(context: Context): List<Sale> {
                 SaleItem(
                     item.optString("productName"),
                     item.optInt("quantity"),
-                    item.optDouble("unitPrice")
+                    item.optDouble("unitPrice"),
+                    if (item.has("purchasePrice")) item.optDouble("purchasePrice") else null
                 )
             }
             Sale(obj.optLong("createdAt"), items, obj.optDouble("total"), obj.optString("customerName"), obj.optString("customerPhone"))
@@ -313,6 +315,7 @@ private fun saveSales(context: Context, sales: List<Sale>) {
                 put("productName", item.productName)
                 put("quantity", item.quantity)
                 put("unitPrice", item.unitPrice)
+                item.purchasePrice?.let { put("purchasePrice", it) }
             })
         }
         array.put(JSONObject().apply {
@@ -548,6 +551,7 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
             when (selected) {
             0 -> HomeScreen(
                 products = products,
+                sales = sales,
                 modifier = Modifier.padding(padding),
                 onAddProduct = { showAddProduct = true },
                 onViewProducts = { selected = 1 }
@@ -1537,12 +1541,29 @@ private fun CustomersUdharScreen(
 @Composable
 private fun HomeScreen(
     products: List<Product>,
+    sales: List<Sale>,
     modifier: Modifier = Modifier,
     onAddProduct: () -> Unit,
     onViewProducts: () -> Unit
 ) {
     val lowStockProducts = products.filter { it.stock <= 5 }.sortedBy { it.stock }
     val lowStock = lowStockProducts.size
+    val todayStart = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val tomorrowStart = todayStart + TimeUnit.DAYS.toMillis(1)
+    val todaySales = sales.filter { it.createdAt >= todayStart && it.createdAt < tomorrowStart }
+    val todayRevenue = todaySales.sumOf { it.total }
+    val todayBillCount = todaySales.size
+    val todayItemsCount = todaySales.sumOf { sale -> sale.items.sumOf { it.quantity } }
+    val knownCostItems = todaySales.flatMap { it.items }.filter { it.purchasePrice != null }
+    val estimatedGrossProfit = knownCostItems.sumOf {
+        (it.unitPrice - (it.purchasePrice ?: 0.0)) * it.quantity
+    }
+    val hasMissingCost = todaySales.any { sale -> sale.items.any { it.purchasePrice == null } }
     val expiryProducts = products.mapNotNull { product ->
         daysUntilExpiry(product.expiryDate)?.let { days -> product to days }
     }.filter { (_, days) -> days <= 7 }
@@ -1585,15 +1606,41 @@ private fun HomeScreen(
                     Text("Today's Sales", color = Color.White.copy(alpha = .8f))
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "₹ 0.00",
+                        "₹ ${money(todayRevenue)}",
                         color = Color.White,
                         fontSize = 32.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Start selling to see your sales",
+                        "$todayBillCount bill(s) • $todayItemsCount item(s) sold today",
                         color = Color.White.copy(alpha = .8f)
                     )
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = .2f))
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Estimated gross profit", color = Color.White.copy(alpha = .8f), fontSize = 12.sp)
+                            Text("₹ ${money(estimatedGrossProfit)}", color = Color.White,
+                                fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Today's report", color = Color.White.copy(alpha = .8f), fontSize = 12.sp)
+                            Text(if (todaySales.isEmpty()) "No sales yet" else "Updated live",
+                                color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (hasMissingCost) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Profit includes only bills with saved purchase costs. Older bills may be excluded.",
+                            color = Color.White.copy(alpha = .75f), fontSize = 10.sp
+                        )
+                    }
                 }
             }
         }
@@ -2131,7 +2178,8 @@ private fun BillingScreen(
                             onClick = {
                                 val items = selectedItems.map { (index, quantity) ->
                                     SaleItem(products[index].name, quantity,
-                                        products[index].sellingPrice)
+                                        products[index].sellingPrice,
+                                        products[index].purchasePrice)
                                 }
                                 if (items.isNotEmpty()) {
                                     onSaveSale(Sale(System.currentTimeMillis(), items, total, customerName.trim(), customerPhone.trim()))
