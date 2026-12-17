@@ -1462,6 +1462,7 @@ private fun SupplierManagementScreen(
     var purchaseAmount by remember { mutableStateOf("") }
     var paidAmount by remember { mutableStateOf("") }
     var purchaseNote by remember { mutableStateOf("") }
+    var purchaseDueDate by remember { mutableStateOf("") }
     var paymentSupplier by remember { mutableStateOf("") }
     var paymentAmount by remember { mutableStateOf("") }
     var paymentNote by remember { mutableStateOf("") }
@@ -1564,6 +1565,7 @@ private fun SupplierManagementScreen(
                             OutlinedTextField(purchaseAmount, { purchaseAmount = it.filter { ch -> ch.isDigit() || ch == '.' }; purchaseError = null }, label = { Text("Purchase amount (₹) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(paidAmount, { paidAmount = it.filter { ch -> ch.isDigit() || ch == '.' }; purchaseError = null }, label = { Text("Amount paid now (₹)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(purchaseNote, { purchaseNote = it }, label = { Text("Note (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(purchaseDueDate, { purchaseDueDate = it.take(10); purchaseError = null }, label = { Text("Payment due date (YYYY-MM-DD)") }, placeholder = { Text("Optional") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                             purchaseError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                             Button(onClick = {
                                 val amount = purchaseAmount.toDoubleOrNull()
