@@ -1759,7 +1759,10 @@ private fun BillingScreen(
                     scanMessage = "Opening scanner…"
                     onScanBarcode(
                         { value ->
-                            val index = products.indexOfFirst { it.barcode.equals(value, ignoreCase = true) }
+                            val scannedCode = value.filter { it.isLetterOrDigit() }
+                            val index = products.indexOfFirst { product ->
+                                product.barcode.filter { it.isLetterOrDigit() }.equals(scannedCode, ignoreCase = true)
+                            }
                             if (index < 0) {
                                 scanMessage = "No product found for barcode: $value"
                             } else if ((quantities[index] ?: 0) >= products[index].stock) {
