@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -1238,6 +1239,30 @@ private fun MoreScreen(
     }
 }
 
+private fun openWhatsAppUdharReminder(context: Context, customer: Customer) {
+    val digits = customer.phone.filter(Char::isDigit)
+    val internationalNumber = when {
+        digits.length == 10 -> "91$digits"
+        digits.length == 12 && digits.startsWith("91") -> digits
+        digits.length == 11 && digits.startsWith("0") -> "91" + digits.drop(1)
+        else -> ""
+    }
+    if (internationalNumber.isBlank()) {
+        android.widget.Toast.makeText(context, "Enter a valid 10-digit mobile number for this customer.", android.widget.Toast.LENGTH_LONG).show()
+        return
+    }
+    val shopName = context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
+        .getString("invoice_shop_name", "Nandi") ?: "Nandi"
+    val amount = String.format(Locale.ROOT, "%.2f", customer.balance)
+    val message = "Hello ${customer.name}, this is a friendly reminder from $shopName. Your pending Udhar balance is ₹$amount. Please pay when convenient. Thank you!"
+    val uri = Uri.parse("https://wa.me/$internationalNumber?text=" + Uri.encode(message))
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+    } catch (_: Exception) {
+        android.widget.Toast.makeText(context, "Could not open WhatsApp. Please install or update WhatsApp.", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
+
 @Composable
 private fun CustomersUdharScreen(
     customers: List<Customer>,
@@ -1253,6 +1278,7 @@ private fun CustomersUdharScreen(
     var actionType by remember { mutableStateOf("credit") }
     var amountText by remember { mutableStateOf("") }
     var historyCustomer by remember { mutableStateOf<Customer?>(null) }
+    val context = LocalContext.current
     val totalUdhar = customers.sumOf { it.balance }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -1345,6 +1371,21 @@ private fun CustomersUdharScreen(
                                 Icon(Icons.Default.History, contentDescription = null)
                                 Spacer(Modifier.width(6.dp))
                                 Text("View Purchase History")
+                            }
+                            if (customer.balance > 0) {
+                                Spacer(Modifier.height(4.dp))
+                                OutlinedButton(
+                                    onClick = { openWhatsAppUdharReminder(context, customer) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = customer.phone.filter(Char::isDigit).length in 10..12
+                                ) {
+                                    Icon(Icons.Default.Message, contentDescription = null)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("WhatsApp Payment Reminder")
+                                }
+                                if (customer.phone.isBlank()) {
+                                    Text("Add a mobile number to send a WhatsApp reminder.", color = Color.Gray, fontSize = 11.sp)
+                                }
                             }
                             Spacer(Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
