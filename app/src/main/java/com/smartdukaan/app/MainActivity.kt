@@ -1654,7 +1654,7 @@ private fun HomeScreen(
             )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatCard("Orders", "0", Icons.Default.ShoppingBag,
+                StatCard("Orders", sales.size.toString(), Icons.Default.ShoppingBag,
                     Modifier.weight(1f))
                 StatCard("Products", products.size.toString(),
                     Icons.Default.Inventory2, Modifier.weight(1f))
