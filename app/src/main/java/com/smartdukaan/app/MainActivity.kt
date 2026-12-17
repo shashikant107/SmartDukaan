@@ -1649,6 +1649,22 @@ private fun SupplierManagementScreen(
                     }
                 }
             }
+            if (suppliers.isNotEmpty()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            Text("Supplier-wise purchase summary", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            suppliers.sortedByDescending { supplier -> supplier.purchases.sumOf { it.amount } }.forEach { supplier ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(supplier.name, color = Navy, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                    Text("₹" + money(supplier.purchases.sumOf { it.amount }), color = Teal, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                            Text("Sorted from highest to lowest purchase amount.", color = Color.Gray, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
