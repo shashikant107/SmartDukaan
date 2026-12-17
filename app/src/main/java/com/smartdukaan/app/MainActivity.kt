@@ -981,6 +981,13 @@ private fun MoreScreen(
     onCustomers: () -> Unit,
     onLinkGoogle: () -> Unit
 ) {
+    val context = LocalContext.current
+    val invoicePrefs = remember { context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE) }
+    var showInvoiceSettings by remember { mutableStateOf(false) }
+    var shopName by remember { mutableStateOf(invoicePrefs.getString("invoice_shop_name", "Nandi") ?: "Nandi") }
+    var shopPhone by remember { mutableStateOf(invoicePrefs.getString("invoice_shop_phone", "8197536107") ?: "8197536107") }
+    var shopAddress by remember { mutableStateOf(invoicePrefs.getString("invoice_shop_address", "Devara-Gennur, Karnataka - 586125") ?: "Devara-Gennur, Karnataka - 586125") }
+    var gstEnabled by remember { mutableStateOf(invoicePrefs.getBoolean("invoice_gst_enabled", false)) }
     var showEmailLink by remember { mutableStateOf(false) }
     var linkEmail by remember { mutableStateOf("") }
     var linkPassword by remember { mutableStateOf("") }
@@ -1010,6 +1017,15 @@ private fun MoreScreen(
                     Icon(Icons.Default.People, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
                     Text("Customers & Udhar")
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { showInvoiceSettings = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.ReceiptLong, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Invoice Settings")
                 }
                 Spacer(Modifier.height(16.dp))
                 Text("Account security", color = Navy, fontWeight = FontWeight.Bold)
@@ -1041,6 +1057,60 @@ private fun MoreScreen(
                 }
             }
         }
+    }
+    if (showInvoiceSettings) {
+        AlertDialog(
+            onDismissRequest = { showInvoiceSettings = false },
+            title = { Text("Invoice Settings", color = Navy, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("These details will appear on your shop bills.", color = Color.Gray, fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = shopName, onValueChange = { shopName = it },
+                        label = { Text("Shop name") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = shopPhone, onValueChange = { shopPhone = it.filter { ch -> ch.isDigit() }.take(10) },
+                        label = { Text("Phone number") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = shopAddress, onValueChange = { shopAddress = it },
+                        label = { Text("Shop address") }, minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = gstEnabled, onCheckedChange = { gstEnabled = it })
+                        Column {
+                            Text("GST billing", color = Navy, fontWeight = FontWeight.SemiBold)
+                            Text("Off = Non-GST bills (your current setting)", color = Color.Gray, fontSize = 11.sp)
+                        }
+                    }
+                    if (gstEnabled) {
+                        Text("GSTIN and tax rates can be configured in the next GST setup step.", color = Color.Gray, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    invoicePrefs.edit()
+                        .putString("invoice_shop_name", shopName.trim())
+                        .putString("invoice_shop_phone", shopPhone)
+                        .putString("invoice_shop_address", shopAddress.trim())
+                        .putBoolean("invoice_gst_enabled", gstEnabled)
+                        .apply()
+                    showInvoiceSettings = false
+                }) { Text("Save Settings") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInvoiceSettings = false }) { Text("Cancel") }
+            }
+        )
     }
     if (showEmailLink) {
         AlertDialog(
