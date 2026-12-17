@@ -1413,6 +1413,35 @@ private fun shareSupplierStatement(context: Context, supplier: Supplier) {
     } finally { document.close() }
 }
 
+private fun shareSupplierLedgerCsv(context: Context, supplier: Supplier) {
+    fun csv(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
+    val purchased = supplier.purchases.sumOf { it.amount }
+    val paid = supplier.purchases.sumOf { it.paid } + supplier.payments.sumOf { it.amount }
+    val pending = (purchased - paid).coerceAtLeast(0.0)
+    val rows = mutableListOf(
+        listOf("Supplier Ledger", supplier.name),
+        listOf("Phone", supplier.phone),
+        listOf("Total Purchases (INR)", money(purchased)),
+        listOf("Total Paid (INR)", money(paid)),
+        listOf("Pending Balance (INR)", money(pending)),
+        emptyList<String>(),
+        listOf("Date", "Type", "Amount (INR)", "Note")
+    )
+    supplier.purchases.forEach { p -> rows.add(listOf(SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(p.createdAt)), "Purchase", money(p.amount), p.note)) }
+    supplier.payments.forEach { p -> rows.add(listOf(SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(p.createdAt)), "Payment", money(p.amount), p.note)) }
+    val content = "\uFEFF" + rows.joinToString("\r\n") { row -> row.joinToString(",") { csv(it) } }
+    try {
+        val folder = File(context.cacheDir, "supplier_statements").apply { mkdirs() }
+        val safeName = supplier.name.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val file = File(folder, "Supplier_Ledger_${safeName}_${System.currentTimeMillis()}.csv")
+        file.writeText(content, Charsets.UTF_8)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply { type = "text/csv"; putExtra(Intent.EXTRA_STREAM, uri); putExtra(Intent.EXTRA_SUBJECT, "Supplier ledger - ${supplier.name}"); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        context.startActivity(Intent.createChooser(send, "Export supplier ledger"))
+    } catch (error: Exception) {
+        android.widget.Toast.makeText(context, "Could not export ledger: ${error.localizedMessage ?: "Please try again."}", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
 @Composable
 private fun SupplierManagementScreen(
     suppliers: List<Supplier>,
@@ -1599,6 +1628,11 @@ private fun SupplierManagementScreen(
                             Icon(Icons.Default.Share, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text("Share Supplier Statement PDF")
+                        }
+                        OutlinedButton(onClick = { shareSupplierLedgerCsv(context, supplier) }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.TableChart, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Export Supplier Ledger (Excel)")
                         }
                     }
                 }
