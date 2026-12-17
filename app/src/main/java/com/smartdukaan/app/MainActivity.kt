@@ -92,11 +92,18 @@ private data class Sale(
     val paymentMethod: String = "Cash"
 )
 
-private data class Customer(
-    val name: String,
-    val phone: String,
-    val balance: Double
-)
+private data class Customer(val name: String, val phone: String, val balance: Double)
+private data class Expense(val createdAt: Long, val category: String, val amount: Double, val note: String = "")
+private fun loadExpenses(context: Context): List<Expense> {
+    val raw = context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE).getString("expenses", "[]") ?: "[]"
+    return try { val a = JSONArray(raw); (0 until a.length()).map { val o = a.getJSONObject(it); Expense(o.optLong("createdAt"), o.optString("category"), o.optDouble("amount"), o.optString("note")) } } catch (_: Exception) { emptyList() }
+}
+private fun saveExpenses(context: Context, expenses: List<Expense>) {
+    val a = JSONArray()
+    expenses.forEach { e -> a.put(JSONObject().apply { put("createdAt", e.createdAt); put("category", e.category); put("amount", e.amount); put("note", e.note) }) }
+    context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE).edit().putString("expenses", a.toString()).apply()
+    CloudBackup.push(context, "expenses")
+}
 
 private fun loadCustomers(context: Context): List<Customer> {
     val saved = context.getSharedPreferences(
@@ -443,11 +450,8 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
             addAll(loadSales(context))
         }
     }
-    val customers = remember {
-        mutableStateListOf<Customer>().apply {
-            addAll(loadCustomers(context))
-        }
-    }
+    val customers = remember { mutableStateListOf<Customer>().apply { addAll(loadCustomers(context)) } }
+    val expenses = remember { mutableStateListOf<Expense>().apply { addAll(loadExpenses(context)) } }
 
     var backupState by remember(uid) { mutableStateOf("syncing") }
     var backupError by remember(uid) { mutableStateOf<String?>(null) }
@@ -464,6 +468,8 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                 customers.addAll(loadCustomers(context))
                 sales.clear()
                 sales.addAll(loadSales(context))
+                expenses.clear()
+                expenses.addAll(loadExpenses(context))
                 backupState = "ready"
             } else {
                 backupError = error
@@ -594,10 +600,11 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                 auth = FirebaseAuth.getInstance(),
                 onSignOut = onSignOut,
                 onCustomers = { selected = 4 },
+                onExpenses = { selected = 5 },
                 onLinkGoogle = onLinkGoogle
             )
 
-            else -> CustomersUdharScreen(
+            4 -> CustomersUdharScreen(
                 customers = customers,
                 sales = sales,
                 modifier = Modifier.padding(padding),
@@ -618,6 +625,7 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                     }
                 }
             )
+            5 -> ExpenseManagerScreen(expenses, sales, Modifier.padding(padding), { selected = 3 }, { e -> expenses.add(0, e); saveExpenses(context, expenses) }, { e -> expenses.remove(e); saveExpenses(context, expenses) })
             }
         }
     }
@@ -1062,6 +1070,7 @@ private fun MoreScreen(
     auth: FirebaseAuth,
     onSignOut: () -> Unit,
     onCustomers: () -> Unit,
+    onExpenses: () -> Unit,
     onLinkGoogle: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1102,6 +1111,9 @@ private fun MoreScreen(
                     Text("Customers & Udhar")
                 }
                 Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = onExpenses, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Payments, null); Spacer(Modifier.width(8.dp)); Text("Expense Manager")
+                }
                 OutlinedButton(
                     onClick = { showInvoiceSettings = true },
                     modifier = Modifier.fillMaxWidth()
@@ -1270,6 +1282,75 @@ private fun openWhatsAppUdharReminder(context: Context, customer: Customer) {
 }
 
 @Composable
+
+@Composable
+private fun ExpenseManagerScreen(expenses: List<Expense>, sales: List<Sale>, modifier: Modifier, onBack: () -> Unit, onAdd: (Expense) -> Unit, onDelete: (Expense) -> Unit) {
+    var amount by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("Rent") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<Expense?>(null) }
+    val categories = listOf("Rent", "Electricity", "Staff Salary", "Transport", "Other")
+    val start = java.util.Calendar.getInstance().apply { set(java.util.Calendar.DAY_OF_MONTH,1); set(java.util.Calendar.HOUR_OF_DAY,0); set(java.util.Calendar.MINUTE,0); set(java.util.Calendar.SECOND,0); set(java.util.Calendar.MILLISECOND,0) }.timeInMillis
+    val monthExpenses = expenses.filter { it.createdAt >= start }
+    val monthSales = sales.filter { it.createdAt >= start }
+    val gross = monthSales.flatMap { it.items }.filter { it.purchasePrice != null }.sumOf { (it.unitPrice - (it.purchasePrice ?: 0.0)) * it.quantity }
+    val net = gross - monthExpenses.sumOf { it.amount }
+    Column(modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") }
+            Text("Expense Manager", color = Navy, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        }
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Navy)) {
+                    Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                        Text("This month's expenses", color = Color.White.copy(alpha=.8f))
+                        Text("₹ " + money(monthExpenses.sumOf { it.amount }), color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                        HorizontalDivider(color = Color.White.copy(alpha=.2f))
+                        Text("Estimated net profit", color = Color.White.copy(alpha=.8f))
+                        Text("₹ " + money(net), color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                        Text("Estimate uses saved product costs minus recorded expenses. Taxes and other unrecorded costs are excluded.", color = Color.White.copy(alpha=.75f), fontSize = 10.sp)
+                        if (monthSales.any { sale -> sale.items.any { it.purchasePrice == null } }) Text("Some sold items have no saved purchase cost; profit may be understated.", color = Color.White, fontSize = 11.sp)
+                    }
+                }
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Add shop expense", color = Navy, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        Box {
+                            OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) { Text(category); Spacer(Modifier.weight(1f)); Icon(Icons.Default.ArrowDropDown, null) }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) { categories.forEach { c -> DropdownMenuItem(text = { Text(c) }, onClick = { category = c; menu = false }) } }
+                        }
+                        OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() || c == '.' }; error = null }, label = { Text("Amount (₹) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        Button(onClick = { val v = amount.toDoubleOrNull(); if (v == null || v <= 0) error = "Enter a valid amount." else { onAdd(Expense(System.currentTimeMillis(), category, v, note.trim())); amount = ""; note = ""; error = null } }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("Save Expense") }
+                    }
+                }
+            }
+            item { Text("This month's expense history", color = Navy, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+            if (monthExpenses.isEmpty()) item { Text("No expenses recorded this month.", color = Color.Gray) }
+            itemsIndexed(monthExpenses) { _, e ->
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(e.category, color = Navy, fontWeight = FontWeight.Bold)
+                            if (e.note.isNotBlank()) Text(e.note, color = Color.Gray, fontSize = 12.sp)
+                            Text(SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(e.createdAt)), color = Color.Gray, fontSize = 11.sp)
+                        }
+                        Text("₹ " + money(e.amount), color = Navy, fontWeight = FontWeight.Bold)
+                        IconButton(onClick = { deleting = e }) { Icon(Icons.Default.DeleteOutline, "Delete", tint = Color(0xFFD32F2F)) }
+                    }
+                }
+            }
+        }
+    }
+    deleting?.let { e -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Delete expense?") }, text = { Text("Delete " + e.category + " expense of ₹" + money(e.amount) + "?") }, confirmButton = { Button(onClick = { onDelete(e); deleting = null }) { Text("Delete") } }, dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }) }
+}
+
 private fun CustomersUdharScreen(
     customers: List<Customer>,
     sales: List<Sale>,
