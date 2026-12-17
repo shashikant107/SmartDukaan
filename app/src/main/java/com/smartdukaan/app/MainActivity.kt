@@ -1888,7 +1888,7 @@ private fun BillingScreen(
 @Composable
 private fun ProductDialog(
     initialProduct: Product? = null,
-    onScanBarcode: (((String) -> Unit) -> Unit),
+    onScanBarcode: ((String) -> Unit, (String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
