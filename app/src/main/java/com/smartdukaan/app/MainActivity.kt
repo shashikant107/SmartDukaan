@@ -1481,6 +1481,11 @@ private fun SupplierManagementScreen(
     val totalPending = suppliers.sumOf { s -> (s.purchases.sumOf { it.amount } - s.purchases.sumOf { it.paid } - s.payments.sumOf { it.amount }).coerceAtLeast(0.0) }
     val totalPurchases = suppliers.sumOf { s -> s.purchases.sumOf { it.amount } }
     val totalPaid = suppliers.sumOf { s -> s.purchases.sumOf { it.paid } + s.payments.sumOf { it.amount } }
+    val supplierDueReminders = suppliers.mapNotNull { supplier ->
+        val pending = (supplier.purchases.sumOf { it.amount } - supplier.purchases.sumOf { it.paid } - supplier.payments.sumOf { it.amount }).coerceAtLeast(0.0)
+        val dueAt = supplier.purchases.filter { it.dueAt > 0L }.minOfOrNull { it.dueAt }
+        if (pending > 0.0 && dueAt != null) Triple(supplier, pending, dueAt) else null
+    }.sortedBy { it.third }
     val paymentHistory = suppliers.flatMap { supplier ->
         supplier.purchases.filter { it.paid > 0 }.map { Triple(it.createdAt, supplier.name, it.paid) } +
             supplier.payments.map { Triple(it.createdAt, supplier.name, it.amount) }
@@ -1503,6 +1508,29 @@ private fun SupplierManagementScreen(
                         HorizontalDivider(color = Color.White.copy(alpha = .2f))
                         Text("Pending supplier payments", color = Color.White.copy(alpha = .8f))
                         Text("₹ " + money(totalPending), color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (supplierDueReminders.isNotEmpty()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF5E8)), shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Supplier payment reminders", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            supplierDueReminders.forEach { reminder ->
+                                val dateText = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(reminder.third))
+                                val dueDay = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date(reminder.third))
+                                val today = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                                val overdue = dueDay < today
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(reminder.first.name, color = Navy, fontWeight = FontWeight.SemiBold)
+                                        Text((if (overdue) "Overdue • " else "Due • ") + dateText, color = if (overdue) Color(0xFFB3261E) else Color.Gray, fontSize = 12.sp)
+                                    }
+                                    Text("₹" + money(reminder.second), color = Navy, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Text("In-app reminder based on recorded due dates and current supplier balance.", color = Color.Gray, fontSize = 11.sp)
+                        }
                     }
                 }
             }
