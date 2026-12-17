@@ -1368,6 +1368,11 @@ private fun SupplierManagementScreen(
     var supplierMenu by remember { mutableStateOf(false) }
     val totalPending = suppliers.sumOf { s -> (s.purchases.sumOf { it.amount } - s.purchases.sumOf { it.paid } - s.payments.sumOf { it.amount }).coerceAtLeast(0.0) }
     val totalPurchases = suppliers.sumOf { s -> s.purchases.sumOf { it.amount } }
+    val totalPaid = suppliers.sumOf { s -> s.purchases.sumOf { it.paid } + s.payments.sumOf { it.amount } }
+    val paymentHistory = suppliers.flatMap { supplier ->
+        supplier.purchases.filter { it.paid > 0 }.map { Triple(it.createdAt, supplier.name, it.paid) } +
+            supplier.payments.map { Triple(it.createdAt, supplier.name, it.amount) }
+    }.sortedByDescending { it.first }.take(10)
 
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1381,8 +1386,31 @@ private fun SupplierManagementScreen(
                         Text("Total purchases recorded", color = Color.White.copy(alpha = .8f))
                         Text("₹ " + money(totalPurchases), color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                         HorizontalDivider(color = Color.White.copy(alpha = .2f))
+                        Text("Total paid to suppliers", color = Color.White.copy(alpha = .8f))
+                        Text("₹ " + money(totalPaid), color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                        HorizontalDivider(color = Color.White.copy(alpha = .2f))
                         Text("Pending supplier payments", color = Color.White.copy(alpha = .8f))
                         Text("₹ " + money(totalPending), color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (paymentHistory.isNotEmpty()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Recent supplier payment history", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            paymentHistory.forEach { entry ->
+                                val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(entry.first))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(entry.second, color = Navy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                        Text(date, color = Color.Gray, fontSize = 11.sp)
+                                    }
+                                    Text("₹" + money(entry.third), color = Teal, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Text("Showing the latest 10 payments across all suppliers.", color = Color.Gray, fontSize = 11.sp)
+                        }
                     }
                 }
             }
