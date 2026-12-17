@@ -1717,7 +1717,10 @@ private fun SupplierManagementScreen(
             }
             if (suppliers.isNotEmpty()) {
                 item {
-                    val transactions = suppliers.flatMap { supplier ->
+                    var selectedHistorySupplier by remember { mutableStateOf("All suppliers") }
+                    var historySupplierMenu by remember { mutableStateOf(false) }
+                    val filteredSuppliers = if (selectedHistorySupplier == "All suppliers") suppliers else suppliers.filter { it.name == selectedHistorySupplier }
+                    val transactions = filteredSuppliers.flatMap { supplier ->
                         supplier.purchases.map { purchase ->
                             Triple(purchase.createdAt, "Purchase • ${supplier.name}", "Amount ₹${money(purchase.amount)} • Paid ₹${money(purchase.paid)}" + if (purchase.note.isBlank()) "" else " • ${purchase.note}")
                         } + supplier.payments.map { payment ->
@@ -1727,6 +1730,21 @@ private fun SupplierManagementScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             Text("Supplier transaction history", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Box {
+                                OutlinedButton(onClick = { historySupplierMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(selectedHistorySupplier)
+                                    Spacer(Modifier.weight(1f))
+                                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                                }
+                                DropdownMenu(expanded = historySupplierMenu, onDismissRequest = { historySupplierMenu = false }) {
+                                    (listOf("All suppliers") + suppliers.map { it.name }).forEach { supplierOption ->
+                                        DropdownMenuItem(text = { Text(supplierOption) }, onClick = {
+                                            selectedHistorySupplier = supplierOption
+                                            historySupplierMenu = false
+                                        })
+                                    }
+                                }
+                            }
                             if (transactions.isEmpty()) {
                                 Text("No supplier transactions recorded yet.", color = Color.Gray, fontSize = 12.sp)
                             } else {
@@ -1739,7 +1757,7 @@ private fun SupplierManagementScreen(
                                     }
                                 }
                             }
-                            Text("Showing the latest 30 purchases and payments across all suppliers.", color = Color.Gray, fontSize = 11.sp)
+                            Text("Showing the latest 30 purchases and payments for the selected supplier.", color = Color.Gray, fontSize = 11.sp)
                         }
                     }
                 }
