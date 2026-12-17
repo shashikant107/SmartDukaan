@@ -1683,6 +1683,38 @@ private fun SupplierManagementScreen(
                     }
                 }
             }
+            if (suppliers.isNotEmpty()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Supplier-wise purchase & payment report", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            suppliers.map { supplier ->
+                                val purchaseAmount = supplier.purchases.sumOf { it.amount }
+                                val paidAmount = supplier.purchases.sumOf { it.paid } + supplier.payments.sumOf { it.amount }
+                                val pendingAmount = (purchaseAmount - paidAmount).coerceAtLeast(0.0)
+                                Triple(supplier, paidAmount, pendingAmount)
+                            }.sortedByDescending { it.third }.forEach { (supplier, paidAmount, pendingAmount) ->
+                                Column(Modifier.fillMaxWidth().background(Bg, RoundedCornerShape(10.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text(supplier.name, color = Navy, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Purchases", color = Color.Gray, fontSize = 12.sp)
+                                        Text("₹" + money(supplier.purchases.sumOf { it.amount }), color = Navy, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Payments made", color = Color.Gray, fontSize = 12.sp)
+                                        Text("₹" + money(paidAmount), color = Teal, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Pending balance", color = Color.Gray, fontSize = 12.sp)
+                                        Text("₹" + money(pendingAmount), color = Color(0xFFD07818), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                            Text("Sorted by highest pending balance. Payments include amounts paid when recording purchases and later supplier payments.", color = Color.Gray, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
