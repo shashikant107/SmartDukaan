@@ -88,7 +88,8 @@ private data class Sale(
     val items: List<SaleItem>,
     val total: Double,
     val customerName: String = "",
-    val customerPhone: String = ""
+    val customerPhone: String = "",
+    val paymentMethod: String = "Cash"
 )
 
 private data class Customer(
@@ -299,7 +300,7 @@ private fun loadSales(context: Context): List<Sale> {
                     if (item.has("purchasePrice")) item.optDouble("purchasePrice") else null
                 )
             }
-            Sale(obj.optLong("createdAt"), items, obj.optDouble("total"), obj.optString("customerName"), obj.optString("customerPhone"))
+            Sale(obj.optLong("createdAt"), items, obj.optDouble("total"), obj.optString("customerName"), obj.optString("customerPhone"), obj.optString("paymentMethod", "Cash"))
         }
     } catch (_: Exception) {
         emptyList()
@@ -324,6 +325,7 @@ private fun saveSales(context: Context, sales: List<Sale>) {
             put("total", sale.total)
             put("customerName", sale.customerName)
             put("customerPhone", sale.customerPhone)
+            put("paymentMethod", sale.paymentMethod)
         })
     }
     context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE)
@@ -1585,6 +1587,8 @@ private fun HomeScreen(
     val monthHasMissingCost = monthSales.any { sale -> sale.items.any { it.purchasePrice == null } }
     val todaySales = sales.filter { it.createdAt >= todayStart && it.createdAt < tomorrowStart }
     val todayRevenue = todaySales.sumOf { it.total }
+    val todayCash = todaySales.filter { it.paymentMethod == "Cash" }.sumOf { it.total }
+    val todayUpi = todaySales.filter { it.paymentMethod == "UPI" }.sumOf { it.total }
     val todayBillCount = todaySales.size
     val todayItemsCount = todaySales.sumOf { sale -> sale.items.sumOf { it.quantity } }
     val knownCostItems = todaySales.flatMap { it.items }.filter { it.purchasePrice != null }
@@ -1662,6 +1666,13 @@ private fun HomeScreen(
                                 color = Color.White, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = Color.White.copy(alpha = .2f))
+                    Spacer(Modifier.height(8.dp))
+                    Text("Payment breakdown", color = Color.White.copy(alpha = .85f),
+                        fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Cash: ₹ ${money(todayCash)}    •    UPI: ₹ ${money(todayUpi)}",
+                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     if (hasMissingCost) {
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -2107,6 +2118,7 @@ private fun BillingScreen(
     var scanMessage by remember { mutableStateOf<String?>(null) }
     var customerName by remember { mutableStateOf("") }
     var customerPhone by remember { mutableStateOf("") }
+    var paymentMethod by remember { mutableStateOf("Cash") }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -2198,6 +2210,21 @@ private fun BillingScreen(
                     shape = RoundedCornerShape(16.dp)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("Bill Total", color = Navy, fontWeight = FontWeight.Bold)
+                        Text("Payment Method", color = Navy, fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf("Cash", "UPI").forEach { method ->
+                                OutlinedButton(
+                                    onClick = { paymentMethod = method },
+                                    modifier = Modifier.weight(1f),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (paymentMethod == method) SoftBlue else Color.Transparent,
+                                        contentColor = Navy
+                                    )
+                                ) {
+                                    Text(if (paymentMethod == method) "✓ $method" else method)
+                                }
+                            }
+                        }
                         if (customers.isNotEmpty()) {
                             var showCustomerMenu by remember { mutableStateOf(false) }
                             Box(Modifier.fillMaxWidth()) {
@@ -2256,10 +2283,11 @@ private fun BillingScreen(
                                         products[index].purchasePrice)
                                 }
                                 if (items.isNotEmpty()) {
-                                    onSaveSale(Sale(System.currentTimeMillis(), items, total, customerName.trim(), customerPhone.trim()))
+                                    onSaveSale(Sale(System.currentTimeMillis(), items, total, customerName.trim(), customerPhone.trim(), paymentMethod))
                                     quantities.clear()
                                     customerName = ""
                                     customerPhone = ""
+                                    paymentMethod = "Cash"
                                 }
                             },
                             enabled = selectedItems.isNotEmpty(),
@@ -2299,6 +2327,8 @@ private fun BillingScreen(
                         Spacer(Modifier.height(6.dp))
                         Text("Total: ₹${money(sale.total)}", color = Navy,
                             fontWeight = FontWeight.Bold)
+                        Text("Paid by: ${sale.paymentMethod}", color = Teal, fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(onClick = { shareSaleInvoice(context, sale) },
                             modifier = Modifier.fillMaxWidth()) {
