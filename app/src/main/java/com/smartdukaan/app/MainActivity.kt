@@ -1575,11 +1575,13 @@ private fun SupplierManagementScreen(
                                     amount == null || amount <= 0 -> "Enter a valid purchase amount."
                                     paid == null || paid < 0 -> "Enter a valid paid amount."
                                     paid > amount -> "Paid amount cannot exceed purchase amount."
+                                    purchaseDueDate.isNotBlank() && runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(purchaseDueDate) ?: throw IllegalArgumentException() }.isFailure -> "Enter due date as YYYY-MM-DD."
                                     else -> null
                                 }
                                 if (purchaseError == null) {
-                                    onAddPurchase(selectedSupplier, SupplierPurchase(System.currentTimeMillis(), amount!!, paid!!, purchaseNote.trim()))
-                                    purchaseAmount = ""; paidAmount = ""; purchaseNote = ""
+                                    val dueAt = if (purchaseDueDate.isBlank()) 0L else SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(purchaseDueDate)!!.time
+                                    onAddPurchase(selectedSupplier, SupplierPurchase(System.currentTimeMillis(), amount!!, paid!!, purchaseNote.trim(), dueAt))
+                                    purchaseAmount = ""; paidAmount = ""; purchaseNote = ""; purchaseDueDate = ""
                                 }
                             }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.AddShoppingCart, null); Spacer(Modifier.width(6.dp)); Text("Save Purchase") }
                             Text("Pending amount = purchase amount − amount paid.", color = Color.Gray, fontSize = 11.sp)
