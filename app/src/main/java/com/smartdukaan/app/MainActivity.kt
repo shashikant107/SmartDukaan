@@ -108,7 +108,7 @@ private fun loadSuppliers(context: Context): List<Supplier> {
             val payments = o.optJSONArray("payments") ?: JSONArray()
             Supplier(o.optString("name"), o.optString("phone"), (0 until p.length()).map { j ->
                 val x = p.getJSONObject(j)
-                SupplierPurchase(x.optLong("createdAt"), x.optDouble("amount"), x.optDouble("paid"), x.optString("note"))
+                SupplierPurchase(x.optLong("createdAt"), x.optDouble("amount"), x.optDouble("paid"), x.optString("note"), x.optLong("dueAt"))
             }, (0 until payments.length()).map { j ->
                 val x = payments.getJSONObject(j)
                 SupplierPayment(x.optLong("createdAt"), x.optDouble("amount"), x.optString("note"))
@@ -123,7 +123,7 @@ private fun saveSuppliers(context: Context, suppliers: List<Supplier>) {
         val purchases = JSONArray()
         supplier.purchases.forEach { p ->
             purchases.put(JSONObject().apply {
-                put("createdAt", p.createdAt); put("amount", p.amount); put("paid", p.paid); put("note", p.note)
+                put("createdAt", p.createdAt); put("amount", p.amount); put("paid", p.paid); put("note", p.note); put("dueAt", p.dueAt)
             })
         }
         val payments = JSONArray()
