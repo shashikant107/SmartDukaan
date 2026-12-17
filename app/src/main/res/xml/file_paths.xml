@@ -3,4 +3,5 @@
     <cache-path name="invoice_cache" path="invoices/" />
     <cache-path name="supplier_statements" path="supplier_statements/" />
     <cache-path name="supplier_history" path="supplier_history/" />
+    <cache-path name="customer_statements" path="customer_statements/" />
 </paths>
