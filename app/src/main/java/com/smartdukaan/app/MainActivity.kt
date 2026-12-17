@@ -776,6 +776,22 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                         saveSuppliers(context, suppliers)
                     }
                 },
+                onUpdatePayment = { supplierName, oldPayment, updated ->
+                    val index = suppliers.indexOfFirst { it.name == supplierName }
+                    if (index >= 0) {
+                        val current = suppliers[index]
+                        suppliers[index] = current.copy(payments = current.payments.map { if (it.createdAt == oldPayment.createdAt) updated else it })
+                        saveSuppliers(context, suppliers)
+                    }
+                },
+                onDeletePayment = { supplierName, payment ->
+                    val index = suppliers.indexOfFirst { it.name == supplierName }
+                    if (index >= 0) {
+                        val current = suppliers[index]
+                        suppliers[index] = current.copy(payments = current.payments.filterNot { it.createdAt == payment.createdAt })
+                        saveSuppliers(context, suppliers)
+                    }
+                },
                 onAddPayment = { supplierName, payment ->
                     val index = suppliers.indexOfFirst { it.name == supplierName }
                     if (index >= 0) { suppliers[index] = suppliers[index].copy(payments = listOf(payment) + suppliers[index].payments); saveSuppliers(context, suppliers) }
@@ -1753,7 +1769,9 @@ private fun SupplierManagementScreen(
     onAddPurchase: (String, SupplierPurchase) -> Unit,
     onUpdatePurchase: (String, SupplierPurchase, SupplierPurchase) -> Unit,
     onDeletePurchase: (String, SupplierPurchase) -> Unit,
-    onAddPayment: (String, SupplierPayment) -> Unit
+    onAddPayment: (String, SupplierPayment) -> Unit,
+    onUpdatePayment: (String, SupplierPayment, SupplierPayment) -> Unit,
+    onDeletePayment: (String, SupplierPayment) -> Unit
 ) {
     val context = LocalContext.current
     var supplierName by remember { mutableStateOf("") }
@@ -1781,6 +1799,13 @@ private fun SupplierManagementScreen(
     var editPurchaseError by remember { mutableStateOf<String?>(null) }
     var deletingPurchaseSupplier by remember { mutableStateOf<String?>(null) }
     var deletingPurchase by remember { mutableStateOf<SupplierPurchase?>(null) }
+    var editingPaymentSupplier by remember { mutableStateOf<String?>(null) }
+    var editingPayment by remember { mutableStateOf<SupplierPayment?>(null) }
+    var editPaymentAmount by remember { mutableStateOf("") }
+    var editPaymentNote by remember { mutableStateOf("") }
+    var editPaymentError by remember { mutableStateOf<String?>(null) }
+    var deletingPaymentSupplier by remember { mutableStateOf<String?>(null) }
+    var deletingPayment by remember { mutableStateOf<SupplierPayment?>(null) }
     var paymentMenu by remember { mutableStateOf(false) }
     var supplierSearch by remember { mutableStateOf("") }
     var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
@@ -2256,7 +2281,22 @@ private fun SupplierManagementScreen(
                             val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(p.createdAt))
                             val noteText = if (p.note.isBlank()) "" else " • " + p.note
                             val remaining = supplierBalanceAfterPayment(supplier, p.createdAt)
-                            Text("$date • Payment ₹${money(p.amount)} • Remaining ₹${money(remaining)}$noteText", color = Teal, fontSize = 11.sp)
+                            Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                                Text("$date • Payment ₹${money(p.amount)} • Remaining ₹${money(remaining)}$noteText", color = Teal, fontSize = 11.sp)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = {
+                                        editingPaymentSupplier = supplier.name
+                                        editingPayment = p
+                                        editPaymentAmount = p.amount.toString()
+                                        editPaymentNote = p.note
+                                        editPaymentError = null
+                                    }) { Icon(Icons.Default.Edit, null); Text("Edit") }
+                                    TextButton(onClick = { deletingPaymentSupplier = supplier.name; deletingPayment = p }) {
+                                        Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
+                                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
                         }
                         if (supplier.purchases.isEmpty()) Text("No purchases recorded yet.", color = Color.Gray, fontSize = 12.sp)
                         OutlinedButton(onClick = { shareSupplierStatement(context, supplier) }, modifier = Modifier.fillMaxWidth()) {
@@ -2340,6 +2380,40 @@ private fun SupplierManagementScreen(
                 deletingPurchaseSupplier = null
             }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deletingPurchase = null; deletingPurchaseSupplier = null }) { Text("Cancel") } }
+        )
+    }
+    editingPayment?.let { original ->
+        AlertDialog(
+            onDismissRequest = { editingPayment = null; editingPaymentSupplier = null },
+            title = { Text("Edit supplier payment") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(editPaymentAmount, { editPaymentAmount = it.filter { ch -> ch.isDigit() || ch == '.' }; editPaymentError = null }, label = { Text("Payment amount (₹) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(editPaymentNote, { editPaymentNote = it }, label = { Text("Payment note") }, singleLine = true)
+                editPaymentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            } },
+            confirmButton = { TextButton(onClick = {
+                val amount = editPaymentAmount.toDoubleOrNull()
+                editPaymentError = if (amount == null || amount <= 0) "Enter a valid payment amount." else null
+                if (editPaymentError == null) {
+                    onUpdatePayment(editingPaymentSupplier!!, original, original.copy(amount = amount!!, note = editPaymentNote.trim()))
+                    editingPayment = null
+                    editingPaymentSupplier = null
+                }
+            }) { Text("Save changes") } },
+            dismissButton = { TextButton(onClick = { editingPayment = null; editingPaymentSupplier = null }) { Text("Cancel") } }
+        )
+    }
+    if (deletingPayment != null && deletingPaymentSupplier != null) {
+        AlertDialog(
+            onDismissRequest = { deletingPayment = null; deletingPaymentSupplier = null },
+            title = { Text("Delete payment record?") },
+            text = { Text("Delete this supplier payment of ₹${money(deletingPayment!!.amount)}? This cannot be undone.") },
+            confirmButton = { TextButton(onClick = {
+                onDeletePayment(deletingPaymentSupplier!!, deletingPayment!!)
+                deletingPayment = null
+                deletingPaymentSupplier = null
+            }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deletingPayment = null; deletingPaymentSupplier = null }) { Text("Cancel") } }
         )
     }
     deletingSupplier?.let { supplier ->
