@@ -674,6 +674,8 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                 modifier = Modifier.padding(padding),
                 onBack = { selected = 3 },
                 onAddSupplier = { supplier -> suppliers.add(0, supplier); saveSuppliers(context, suppliers) },
+                onUpdateSupplier = { oldName, updated -> val index = suppliers.indexOfFirst { it.name == oldName }; if (index >= 0) { suppliers[index] = updated; saveSuppliers(context, suppliers) } },
+                onDeleteSupplier = { supplier -> suppliers.removeAll { it.name == supplier.name }; saveSuppliers(context, suppliers) },
                 onAddPurchase = { supplierName, purchase ->
                     val index = suppliers.indexOfFirst { it.name == supplierName }
                     if (index >= 0) { suppliers[index] = suppliers[index].copy(purchases = listOf(purchase) + suppliers[index].purchases); saveSuppliers(context, suppliers) }
@@ -1448,6 +1450,8 @@ private fun SupplierManagementScreen(
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
     onAddSupplier: (Supplier) -> Unit,
+    onUpdateSupplier: (String, Supplier) -> Unit,
+    onDeleteSupplier: (Supplier) -> Unit,
     onAddPurchase: (String, SupplierPurchase) -> Unit,
     onAddPayment: (String, SupplierPayment) -> Unit
 ) {
@@ -1464,6 +1468,11 @@ private fun SupplierManagementScreen(
     var paymentError by remember { mutableStateOf<String?>(null) }
     var paymentMenu by remember { mutableStateOf(false) }
     var supplierSearch by remember { mutableStateOf("") }
+    var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
+    var editSupplierName by remember { mutableStateOf("") }
+    var editSupplierPhone by remember { mutableStateOf("") }
+    var editSupplierError by remember { mutableStateOf<String?>(null) }
+    var deletingSupplier by remember { mutableStateOf<Supplier?>(null) }
     var supplierError by remember { mutableStateOf<String?>(null) }
     var purchaseError by remember { mutableStateOf<String?>(null) }
     var supplierMenu by remember { mutableStateOf(false) }
@@ -1653,11 +1662,43 @@ private fun SupplierManagementScreen(
                             Spacer(Modifier.width(8.dp))
                             Text("Export Supplier Ledger (Excel)")
                         }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { editingSupplier = supplier; editSupplierName = supplier.name; editSupplierPhone = supplier.phone; editSupplierError = null }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Edit, contentDescription = null); Spacer(Modifier.width(5.dp)); Text("Edit")
+                            }
+                            OutlinedButton(onClick = { deletingSupplier = supplier }, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Default.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error); Spacer(Modifier.width(5.dp)); Text("Delete", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
                     }
                 }
             }
         }
     }
+    editingSupplier?.let { original ->
+        AlertDialog(onDismissRequest = { editingSupplier = null }, title = { Text("Edit supplier") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(editSupplierName, { editSupplierName = it; editSupplierError = null }, label = { Text("Supplier name *") }, singleLine = true)
+                OutlinedTextField(editSupplierPhone, { editSupplierPhone = it.take(15) }, label = { Text("Phone number (optional)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true)
+                editSupplierError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            } },
+            confirmButton = { TextButton(onClick = {
+                val clean = editSupplierName.trim()
+                editSupplierError = when { clean.isBlank() -> "Enter supplier name."; suppliers.any { it.name.equals(clean, ignoreCase = true) && it.name != original.name } -> "Another supplier already uses this name."; else -> null }
+                if (editSupplierError == null) { onUpdateSupplier(original.name, original.copy(name = clean, phone = editSupplierPhone.trim())); if (selectedSupplier == original.name) selectedSupplier = clean; if (paymentSupplier == original.name) paymentSupplier = clean; editingSupplier = null }
+            }) { Text("Save changes") } },
+            dismissButton = { TextButton(onClick = { editingSupplier = null }) { Text("Cancel") } }
+        )
+    }
+    deletingSupplier?.let { supplier ->
+        val hasRecords = supplier.purchases.isNotEmpty() || supplier.payments.isNotEmpty()
+        AlertDialog(onDismissRequest = { deletingSupplier = null }, title = { Text("Delete supplier?") },
+            text = { Text(if (hasRecords) "Delete " + supplier.name + " and all its purchase records and payment history? This cannot be undone." else "Delete " + supplier.name + "? This cannot be undone.") },
+            confirmButton = { TextButton(onClick = { onDeleteSupplier(supplier); if (selectedSupplier == supplier.name) selectedSupplier = ""; if (paymentSupplier == supplier.name) paymentSupplier = ""; deletingSupplier = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deletingSupplier = null }) { Text("Cancel") } }
+        )
+    }
+
 }
 
 
