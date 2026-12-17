@@ -562,6 +562,7 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
             2 -> BillingScreen(
                 products = products,
                 sales = sales,
+                customers = customers,
                 modifier = Modifier.padding(padding),
                 onScanBarcode = scanBarcode,
                 onSaveSale = { sale ->
@@ -1873,6 +1874,7 @@ private fun ProductsScreen(
 private fun BillingScreen(
     products: List<Product>,
     sales: List<Sale>,
+    customers: List<Customer>,
     modifier: Modifier = Modifier,
     onScanBarcode: ((String) -> Unit, (String) -> Unit) -> Unit,
     onSaveSale: (Sale) -> Unit
@@ -1979,6 +1981,39 @@ private fun BillingScreen(
                     shape = RoundedCornerShape(16.dp)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         Text("Bill Total", color = Navy, fontWeight = FontWeight.Bold)
+                        if (customers.isNotEmpty()) {
+                            var showCustomerMenu by remember { mutableStateOf(false) }
+                            Box(Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { showCustomerMenu = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Default.Person, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Select saved customer")
+                                }
+                                DropdownMenu(
+                                    expanded = showCustomerMenu,
+                                    onDismissRequest = { showCustomerMenu = false }
+                                ) {
+                                    customers.forEach { customer ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    if (customer.phone.isBlank()) customer.name
+                                                    else "${customer.name} • ${customer.phone}"
+                                                )
+                                            },
+                                            onClick = {
+                                                customerName = customer.name
+                                                customerPhone = customer.phone
+                                                showCustomerMenu = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         OutlinedTextField(
                             value = customerName,
                             onValueChange = { customerName = it },
