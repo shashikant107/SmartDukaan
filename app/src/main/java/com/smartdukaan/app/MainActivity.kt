@@ -95,7 +95,8 @@ private data class Sale(
 private data class Customer(val name: String, val phone: String, val balance: Double)
 private data class Expense(val createdAt: Long, val category: String, val amount: Double, val note: String = "")
 private data class SupplierPurchase(val createdAt: Long, val amount: Double, val paid: Double, val note: String = "")
-private data class Supplier(val name: String, val phone: String, val purchases: List<SupplierPurchase> = emptyList())
+private data class SupplierPayment(val createdAt: Long, val amount: Double, val note: String = "")
+private data class Supplier(val name: String, val phone: String, val purchases: List<SupplierPurchase> = emptyList(), val payments: List<SupplierPayment> = emptyList())
 
 private fun loadSuppliers(context: Context): List<Supplier> {
     val raw = context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE).getString("suppliers", "[]") ?: "[]"
@@ -104,9 +105,13 @@ private fun loadSuppliers(context: Context): List<Supplier> {
         (0 until a.length()).map { i ->
             val o = a.getJSONObject(i)
             val p = o.optJSONArray("purchases") ?: JSONArray()
+            val payments = o.optJSONArray("payments") ?: JSONArray()
             Supplier(o.optString("name"), o.optString("phone"), (0 until p.length()).map { j ->
                 val x = p.getJSONObject(j)
                 SupplierPurchase(x.optLong("createdAt"), x.optDouble("amount"), x.optDouble("paid"), x.optString("note"))
+            }, (0 until payments.length()).map { j ->
+                val x = payments.getJSONObject(j)
+                SupplierPayment(x.optLong("createdAt"), x.optDouble("amount"), x.optString("note"))
             })
         }
     } catch (_: Exception) { emptyList() }
@@ -121,7 +126,9 @@ private fun saveSuppliers(context: Context, suppliers: List<Supplier>) {
                 put("createdAt", p.createdAt); put("amount", p.amount); put("paid", p.paid); put("note", p.note)
             })
         }
-        a.put(JSONObject().apply { put("name", supplier.name); put("phone", supplier.phone); put("purchases", purchases) })
+        val payments = JSONArray()
+        supplier.payments.forEach { p -> payments.put(JSONObject().apply { put("createdAt", p.createdAt); put("amount", p.amount); put("note", p.note) }) }
+        a.put(JSONObject().apply { put("name", supplier.name); put("phone", supplier.phone); put("purchases", purchases); put("payments", payments) })
     }
     context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE).edit().putString("suppliers", a.toString()).apply()
     CloudBackup.push(context, "suppliers")
@@ -669,10 +676,11 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                 onAddSupplier = { supplier -> suppliers.add(0, supplier); saveSuppliers(context, suppliers) },
                 onAddPurchase = { supplierName, purchase ->
                     val index = suppliers.indexOfFirst { it.name == supplierName }
-                    if (index >= 0) {
-                        suppliers[index] = suppliers[index].copy(purchases = listOf(purchase) + suppliers[index].purchases)
-                        saveSuppliers(context, suppliers)
-                    }
+                    if (index >= 0) { suppliers[index] = suppliers[index].copy(purchases = listOf(purchase) + suppliers[index].purchases); saveSuppliers(context, suppliers) }
+                },
+                onAddPayment = { supplierName, payment ->
+                    val index = suppliers.indexOfFirst { it.name == supplierName }
+                    if (index >= 0) { suppliers[index] = suppliers[index].copy(payments = listOf(payment) + suppliers[index].payments); saveSuppliers(context, suppliers) }
                 }
             )
             }
@@ -1341,7 +1349,8 @@ private fun SupplierManagementScreen(
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
     onAddSupplier: (Supplier) -> Unit,
-    onAddPurchase: (String, SupplierPurchase) -> Unit
+    onAddPurchase: (String, SupplierPurchase) -> Unit,
+    onAddPayment: (String, SupplierPayment) -> Unit
 ) {
     var supplierName by remember { mutableStateOf("") }
     var supplierPhone by remember { mutableStateOf("") }
@@ -1349,10 +1358,15 @@ private fun SupplierManagementScreen(
     var purchaseAmount by remember { mutableStateOf("") }
     var paidAmount by remember { mutableStateOf("") }
     var purchaseNote by remember { mutableStateOf("") }
+    var paymentSupplier by remember { mutableStateOf("") }
+    var paymentAmount by remember { mutableStateOf("") }
+    var paymentNote by remember { mutableStateOf("") }
+    var paymentError by remember { mutableStateOf<String?>(null) }
+    var paymentMenu by remember { mutableStateOf(false) }
     var supplierError by remember { mutableStateOf<String?>(null) }
     var purchaseError by remember { mutableStateOf<String?>(null) }
     var supplierMenu by remember { mutableStateOf(false) }
-    val totalPending = suppliers.sumOf { s -> s.purchases.sumOf { (it.amount - it.paid).coerceAtLeast(0.0) } }
+    val totalPending = suppliers.sumOf { s -> (s.purchases.sumOf { it.amount } - s.purchases.sumOf { it.paid } - s.payments.sumOf { it.amount }).coerceAtLeast(0.0) }
     val totalPurchases = suppliers.sumOf { s -> s.purchases.sumOf { it.amount } }
 
     Column(modifier.fillMaxSize()) {
@@ -1432,11 +1446,35 @@ private fun SupplierManagementScreen(
                     }
                 }
             }
+            if (suppliers.isNotEmpty()) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Record supplier payment", color = Navy, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Box {
+                                OutlinedButton(onClick = { paymentMenu = true }, modifier = Modifier.fillMaxWidth()) { Text(if (paymentSupplier.isBlank()) "Select supplier" else paymentSupplier); Spacer(Modifier.weight(1f)); Icon(Icons.Default.ArrowDropDown, null) }
+                                DropdownMenu(expanded = paymentMenu, onDismissRequest = { paymentMenu = false }) { suppliers.forEach { supplier -> DropdownMenuItem(text = { Text(supplier.name) }, onClick = { paymentSupplier = supplier.name; paymentMenu = false; paymentError = null }) } }
+                            }
+                            OutlinedTextField(paymentAmount, { paymentAmount = it.filter { ch -> ch.isDigit() || ch == '.' }; paymentError = null }, label = { Text("Payment amount (₹) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(paymentNote, { paymentNote = it }, label = { Text("Note (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            paymentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                            Button(onClick = {
+                                val amount = paymentAmount.toDoubleOrNull()
+                                val supplier = suppliers.firstOrNull { it.name == paymentSupplier }
+                                val pending = supplier?.let { (it.purchases.sumOf { p -> p.amount } - it.purchases.sumOf { p -> p.paid } - it.payments.sumOf { p -> p.amount }).coerceAtLeast(0.0) } ?: 0.0
+                                paymentError = when { supplier == null -> "Select a supplier."; amount == null || amount <= 0 -> "Enter a valid payment amount."; amount > pending + 0.000001 -> "Payment cannot exceed pending balance of ₹${money(pending)}."; else -> null }
+                                if (paymentError == null) { onAddPayment(paymentSupplier, SupplierPayment(System.currentTimeMillis(), amount!!, paymentNote.trim())); paymentAmount = ""; paymentNote = "" }
+                            }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Payments, null); Spacer(Modifier.width(6.dp)); Text("Save Payment") }
+                            Text("Payments reduce the pending supplier balance.", color = Color.Gray, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
             item { Text("Your suppliers", color = Navy, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
             if (suppliers.isEmpty()) item { Text("No suppliers added yet.", color = Color.Gray) }
             itemsIndexed(suppliers) { _, supplier ->
                 val purchased = supplier.purchases.sumOf { it.amount }
-                val paid = supplier.purchases.sumOf { it.paid }
+                val paid = supplier.purchases.sumOf { it.paid } + supplier.payments.sumOf { it.amount }
                 val pending = (purchased - paid).coerceAtLeast(0.0)
                 Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
                     Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1450,7 +1488,12 @@ private fun SupplierManagementScreen(
                         supplier.purchases.forEach { p ->
                             val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(p.createdAt))
                             val noteText = if (p.note.isBlank()) "" else " • " + p.note
-                            Text("$date • ₹${money(p.amount)} • Paid ₹${money(p.paid)}$noteText", color = Color.Gray, fontSize = 11.sp)
+                            Text("$date • Purchase ₹${money(p.amount)} • Paid initially ₹${money(p.paid)}$noteText", color = Color.Gray, fontSize = 11.sp)
+                        }
+                        supplier.payments.forEach { p ->
+                            val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(p.createdAt))
+                            val noteText = if (p.note.isBlank()) "" else " • " + p.note
+                            Text("$date • Payment ₹${money(p.amount)}$noteText", color = Teal, fontSize = 11.sp)
                         }
                         if (supplier.purchases.isEmpty()) Text("No purchases recorded yet.", color = Color.Gray, fontSize = 12.sp)
                     }
