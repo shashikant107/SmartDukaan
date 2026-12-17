@@ -760,6 +760,22 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                     val index = suppliers.indexOfFirst { it.name == supplierName }
                     if (index >= 0) { suppliers[index] = suppliers[index].copy(purchases = listOf(purchase) + suppliers[index].purchases); saveSuppliers(context, suppliers) }
                 },
+                onUpdatePurchase = { supplierName, oldPurchase, updated ->
+                    val index = suppliers.indexOfFirst { it.name == supplierName }
+                    if (index >= 0) {
+                        val current = suppliers[index]
+                        suppliers[index] = current.copy(purchases = current.purchases.map { if (it.createdAt == oldPurchase.createdAt) updated else it })
+                        saveSuppliers(context, suppliers)
+                    }
+                },
+                onDeletePurchase = { supplierName, purchase ->
+                    val index = suppliers.indexOfFirst { it.name == supplierName }
+                    if (index >= 0) {
+                        val current = suppliers[index]
+                        suppliers[index] = current.copy(purchases = current.purchases.filterNot { it.createdAt == purchase.createdAt })
+                        saveSuppliers(context, suppliers)
+                    }
+                },
                 onAddPayment = { supplierName, payment ->
                     val index = suppliers.indexOfFirst { it.name == supplierName }
                     if (index >= 0) { suppliers[index] = suppliers[index].copy(payments = listOf(payment) + suppliers[index].payments); saveSuppliers(context, suppliers) }
@@ -1735,6 +1751,8 @@ private fun SupplierManagementScreen(
     onUpdateSupplier: (String, Supplier) -> Unit,
     onDeleteSupplier: (Supplier) -> Unit,
     onAddPurchase: (String, SupplierPurchase) -> Unit,
+    onUpdatePurchase: (String, SupplierPurchase, SupplierPurchase) -> Unit,
+    onDeletePurchase: (String, SupplierPurchase) -> Unit,
     onAddPayment: (String, SupplierPayment) -> Unit
 ) {
     val context = LocalContext.current
@@ -1754,6 +1772,15 @@ private fun SupplierManagementScreen(
     var lastReceiptBalance by remember { mutableStateOf(0.0) }
     var lastPurchaseReceiptSupplier by remember { mutableStateOf<Supplier?>(null) }
     var lastPurchaseReceipt by remember { mutableStateOf<SupplierPurchase?>(null) }
+    var editingPurchaseSupplier by remember { mutableStateOf<String?>(null) }
+    var editingPurchase by remember { mutableStateOf<SupplierPurchase?>(null) }
+    var editPurchaseAmount by remember { mutableStateOf("") }
+    var editPurchasePaid by remember { mutableStateOf("") }
+    var editPurchaseNote by remember { mutableStateOf("") }
+    var editPurchaseDueDate by remember { mutableStateOf("") }
+    var editPurchaseError by remember { mutableStateOf<String?>(null) }
+    var deletingPurchaseSupplier by remember { mutableStateOf<String?>(null) }
+    var deletingPurchase by remember { mutableStateOf<SupplierPurchase?>(null) }
     var paymentMenu by remember { mutableStateOf(false) }
     var supplierSearch by remember { mutableStateOf("") }
     var editingSupplier by remember { mutableStateOf<Supplier?>(null) }
@@ -2203,10 +2230,27 @@ private fun SupplierManagementScreen(
                             Text("Paid: ₹${money(paid)}", color = Teal, fontSize = 12.sp)
                         }
                         Text("Pending: ₹${money(pending)}", color = if (pending > 0) Color(0xFFD07818) else Teal, fontWeight = FontWeight.Bold)
-                        supplier.purchases.forEach { p ->
+                        supplier.purchases.sortedByDescending { it.createdAt }.forEach { p ->
                             val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(p.createdAt))
                             val noteText = if (p.note.isBlank()) "" else " • " + p.note
-                            Text("$date • Purchase ₹${money(p.amount)} • Paid initially ₹${money(p.paid)}$noteText", color = Color.Gray, fontSize = 11.sp)
+                            Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                                Text("$date • Purchase ₹${money(p.amount)} • Paid initially ₹${money(p.paid)}$noteText", color = Color.Gray, fontSize = 11.sp)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = {
+                                        editingPurchaseSupplier = supplier.name
+                                        editingPurchase = p
+                                        editPurchaseAmount = p.amount.toString()
+                                        editPurchasePaid = p.paid.toString()
+                                        editPurchaseNote = p.note
+                                        editPurchaseDueDate = if (p.dueAt > 0L) SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(p.dueAt)) else ""
+                                        editPurchaseError = null
+                                    }) { Icon(Icons.Default.Edit, null); Text("Edit") }
+                                    TextButton(onClick = { deletingPurchaseSupplier = supplier.name; deletingPurchase = p }) {
+                                        Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error)
+                                        Text("Delete", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
                         }
                         supplier.payments.sortedByDescending { it.createdAt }.forEach { p ->
                             val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(p.createdAt))
@@ -2251,6 +2295,51 @@ private fun SupplierManagementScreen(
                 if (editSupplierError == null) { onUpdateSupplier(original.name, original.copy(name = clean, phone = editSupplierPhone.trim())); if (selectedSupplier == original.name) selectedSupplier = clean; if (paymentSupplier == original.name) paymentSupplier = clean; editingSupplier = null }
             }) { Text("Save changes") } },
             dismissButton = { TextButton(onClick = { editingSupplier = null }) { Text("Cancel") } }
+        )
+    }
+    editingPurchase?.let { original ->
+        AlertDialog(
+            onDismissRequest = { editingPurchase = null; editingPurchaseSupplier = null },
+            title = { Text("Edit supplier purchase") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(editPurchaseAmount, { editPurchaseAmount = it.filter { ch -> ch.isDigit() || ch == '.' }; editPurchaseError = null }, label = { Text("Purchase amount (₹) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(editPurchasePaid, { editPurchasePaid = it.filter { ch -> ch.isDigit() || ch == '.' }; editPurchaseError = null }, label = { Text("Initially paid (₹) *") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                OutlinedTextField(editPurchaseDueDate, { editPurchaseDueDate = it; editPurchaseError = null }, label = { Text("Due date (YYYY-MM-DD)") }, singleLine = true)
+                OutlinedTextField(editPurchaseNote, { editPurchaseNote = it }, label = { Text("Purchase note") }, singleLine = true)
+                editPurchaseError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            } },
+            confirmButton = { TextButton(onClick = {
+                val amount = editPurchaseAmount.toDoubleOrNull()
+                val paid = editPurchasePaid.toDoubleOrNull()
+                val validDue = editPurchaseDueDate.isBlank() || runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(editPurchaseDueDate) ?: throw IllegalArgumentException() }.isSuccess
+                editPurchaseError = when {
+                    amount == null || amount <= 0 -> "Enter a valid purchase amount."
+                    paid == null || paid < 0 -> "Enter a valid paid amount."
+                    paid > amount -> "Paid amount cannot exceed purchase amount."
+                    !validDue -> "Enter due date as YYYY-MM-DD."
+                    else -> null
+                }
+                if (editPurchaseError == null) {
+                    val due = if (editPurchaseDueDate.isBlank()) 0L else SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(editPurchaseDueDate)!!.time
+                    onUpdatePurchase(editingPurchaseSupplier!!, original, original.copy(amount = amount!!, paid = paid!!, note = editPurchaseNote.trim(), dueAt = due))
+                    editingPurchase = null
+                    editingPurchaseSupplier = null
+                }
+            }) { Text("Save changes") } },
+            dismissButton = { TextButton(onClick = { editingPurchase = null; editingPurchaseSupplier = null }) { Text("Cancel") } }
+        )
+    }
+    if (deletingPurchase != null && deletingPurchaseSupplier != null) {
+        AlertDialog(
+            onDismissRequest = { deletingPurchase = null; deletingPurchaseSupplier = null },
+            title = { Text("Delete purchase record?") },
+            text = { Text("Delete this supplier purchase of ₹${money(deletingPurchase!!.amount)}? This cannot be undone.") },
+            confirmButton = { TextButton(onClick = {
+                onDeletePurchase(deletingPurchaseSupplier!!, deletingPurchase!!)
+                deletingPurchase = null
+                deletingPurchaseSupplier = null
+            }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deletingPurchase = null; deletingPurchaseSupplier = null }) { Text("Cancel") } }
         )
     }
     deletingSupplier?.let { supplier ->
