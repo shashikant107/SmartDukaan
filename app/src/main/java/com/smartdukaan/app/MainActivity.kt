@@ -1758,6 +1758,57 @@ private fun shareSupplierLedgerCsv(context: Context, supplier: Supplier) {
         android.widget.Toast.makeText(context, "Could not export ledger: ${error.localizedMessage ?: "Please try again."}", android.widget.Toast.LENGTH_LONG).show()
     }
 }
+
+private fun shareAllSuppliersCsv(context: Context, suppliers: List<Supplier>) {
+    fun csv(value: String): String = "\"" + value.replace("\"", "\"\"") + "\""
+    val totalPurchases = suppliers.sumOf { supplier -> supplier.purchases.sumOf { it.amount } }
+    val totalPaid = suppliers.sumOf { supplier -> supplier.purchases.sumOf { it.paid } + supplier.payments.sumOf { it.amount } }
+    val totalPending = (totalPurchases - totalPaid).coerceAtLeast(0.0)
+    val rows = mutableListOf(
+        listOf("Smart Dukaan - All Suppliers Report"),
+        listOf("Generated", SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())),
+        listOf("Number of Suppliers", suppliers.size.toString()),
+        listOf("Total Purchases (INR)", money(totalPurchases)),
+        listOf("Total Paid (INR)", money(totalPaid)),
+        listOf("Total Pending (INR)", money(totalPending)),
+        emptyList<String>(),
+        listOf("Date", "Supplier", "Phone", "Transaction Type", "Amount (INR)", "Initially Paid (INR)", "Note")
+    )
+    data class ExportRow(val at: Long, val supplier: Supplier, val type: String, val amount: Double, val paid: Double, val note: String)
+    val transactions = suppliers.flatMap { supplier ->
+        supplier.purchases.map { ExportRow(it.createdAt, supplier, "Purchase", it.amount, it.paid, it.note) } +
+            supplier.payments.map { ExportRow(it.createdAt, supplier, "Payment", it.amount, it.amount, it.note) }
+    }.sortedBy { it.at }
+    transactions.forEach { row ->
+        rows.add(listOf(
+            SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(row.at)),
+            row.supplier.name,
+            row.supplier.phone,
+            row.type,
+            money(row.amount),
+            money(row.paid),
+            row.note
+        ))
+    }
+    if (transactions.isEmpty()) rows.add(listOf("No supplier transactions recorded"))
+    val content = "\uFEFF" + rows.joinToString("\r\n") { row -> row.joinToString(",") { csv(it) } }
+    try {
+        val folder = File(context.cacheDir, "supplier_statements").apply { mkdirs() }
+        val file = File(folder, "All_Suppliers_Report_${System.currentTimeMillis()}.csv")
+        file.writeText(content, Charsets.UTF_8)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "Smart Dukaan - All Suppliers Report")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(send, "Share all suppliers report"))
+    } catch (error: Exception) {
+        android.widget.Toast.makeText(context, "Could not export supplier report: ${error.localizedMessage ?: "Please try again."}", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
+
 @Composable
 private fun SupplierManagementScreen(
     suppliers: List<Supplier>,
@@ -1971,6 +2022,18 @@ private fun SupplierManagementScreen(
                             }
                             Text("Sorted by highest pending balance. Payments include amounts paid when recording purchases and later supplier payments.", color = Color.Gray, fontSize = 11.sp)
                         }
+                    }
+                }
+            }
+            if (suppliers.isNotEmpty()) {
+                item {
+                    OutlinedButton(
+                        onClick = { shareAllSuppliersCsv(context, suppliers) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.TableChart, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Export All Suppliers Report (Excel)")
                     }
                 }
             }
