@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+import java.util.Date
 import java.text.SimpleDateFormat
 import java.util.concurrent.TimeUnit
 import com.google.firebase.FirebaseException
@@ -591,6 +592,7 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
 
             else -> CustomersUdharScreen(
                 customers = customers,
+                sales = sales,
                 modifier = Modifier.padding(padding),
                 onBack = { selected = 3 },
                 onSaveCustomers = {
@@ -1239,6 +1241,7 @@ private fun MoreScreen(
 @Composable
 private fun CustomersUdharScreen(
     customers: List<Customer>,
+    sales: List<Sale>,
     modifier: Modifier = Modifier,
     onBack: () -> Unit,
     onSaveCustomers: () -> Unit,
@@ -1249,6 +1252,7 @@ private fun CustomersUdharScreen(
     var actionIndex by remember { mutableIntStateOf(-1) }
     var actionType by remember { mutableStateOf("credit") }
     var amountText by remember { mutableStateOf("") }
+    var historyCustomer by remember { mutableStateOf<Customer?>(null) }
     val totalUdhar = customers.sumOf { it.balance }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -1333,7 +1337,16 @@ private fun CustomersUdharScreen(
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { historyCustomer = customer },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.History, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("View Purchase History")
+                            }
+                            Spacer(Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = {
@@ -1358,6 +1371,48 @@ private fun CustomersUdharScreen(
                 }
             }
         }
+    }
+
+    if (historyCustomer != null) {
+        val customer = historyCustomer!!
+        val customerSales = sales.filter { sale ->
+            if (customer.phone.isNotBlank()) sale.customerPhone == customer.phone
+            else sale.customerName.equals(customer.name, ignoreCase = true)
+        }
+        val spent = customerSales.sumOf { it.total }
+        AlertDialog(
+            onDismissRequest = { historyCustomer = null },
+            title = { Text("${customer.name} • Purchase History") },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("${customerSales.size} bills  •  Total spent: ₹${String.format(Locale.ROOT, "%.2f", spent)}",
+                        color = Navy, fontWeight = FontWeight.Bold)
+                    if (customerSales.isEmpty()) {
+                        Text("No purchases found for this customer yet.", color = Color.Gray)
+                    } else {
+                        customerSales.forEach { sale ->
+                            Card(colors = CardDefaults.cardColors(containerColor = Bg)) {
+                                Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                                    Text(SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(sale.createdAt)),
+                                        color = Color.Gray, fontSize = 12.sp)
+                                    sale.items.forEach { item ->
+                                        Text("${item.productName} × ${item.quantity}", color = Navy, fontSize = 13.sp)
+                                    }
+                                    Text("₹${String.format(Locale.ROOT, "%.2f", sale.total)}",
+                                        color = Navy, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { historyCustomer = null }) { Text("Close") }
+            }
+        )
     }
 
     if (showAddDialog) {
