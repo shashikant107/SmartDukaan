@@ -1282,8 +1282,6 @@ private fun openWhatsAppUdharReminder(context: Context, customer: Customer) {
 }
 
 @Composable
-
-@Composable
 private fun ExpenseManagerScreen(expenses: List<Expense>, sales: List<Sale>, modifier: Modifier, onBack: () -> Unit, onAdd: (Expense) -> Unit, onDelete: (Expense) -> Unit) {
     var amount by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
@@ -1351,6 +1349,7 @@ private fun ExpenseManagerScreen(expenses: List<Expense>, sales: List<Sale>, mod
     deleting?.let { e -> AlertDialog(onDismissRequest = { deleting = null }, title = { Text("Delete expense?") }, text = { Text("Delete " + e.category + " expense of ₹" + money(e.amount) + "?") }, confirmButton = { Button(onClick = { onDelete(e); deleting = null }) { Text("Delete") } }, dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }) }
 }
 
+@Composable
 private fun CustomersUdharScreen(
     customers: List<Customer>,
     sales: List<Sale>,
