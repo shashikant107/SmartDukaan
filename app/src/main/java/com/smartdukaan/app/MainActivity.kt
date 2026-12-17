@@ -773,11 +773,46 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                 },
                 onUpdateBalance = { index, newBalance ->
                     if (index in customers.indices) {
-                        customers[index] = customers[index].copy(
-                            balance = newBalance.coerceAtLeast(0.0)
-                        )
+                        customers[index] = customers[index].copy(balance = newBalance.coerceAtLeast(0.0))
                         saveCustomers(context, customers)
                     }
+                },
+                onUpdateCustomer = { old, updated ->
+                    val index = customers.indexOf(old)
+                    if (index >= 0) customers[index] = updated
+                    customerTransactions.indices.forEach { ti ->
+                        val t = customerTransactions[ti]
+                        val matches = if (old.phone.isNotBlank()) t.customerPhone == old.phone else t.customerName.equals(old.name, ignoreCase = true)
+                        if (matches) customerTransactions[ti] = t.copy(customerName = updated.name, customerPhone = updated.phone)
+                    }
+                    saveCustomers(context, customers); saveCustomerTransactions(context, customerTransactions)
+                },
+                onDeleteCustomer = { customer ->
+                    customers.remove(customer)
+                    customerTransactions.removeAll { t -> if (customer.phone.isNotBlank()) t.customerPhone == customer.phone else t.customerName.equals(customer.name, ignoreCase = true) }
+                    saveCustomers(context, customers); saveCustomerTransactions(context, customerTransactions)
+                },
+                onUpdateTransaction = { old, updated ->
+                    val ci = customers.indexOfFirst { customer -> if (old.customerPhone.isNotBlank()) customer.phone == old.customerPhone else customer.name.equals(old.customerName, ignoreCase = true) }
+                    if (ci >= 0) {
+                        val oldEffect = if (old.type == "Udhar") old.amount else -old.amount
+                        val newEffect = if (updated.type == "Udhar") updated.amount else -updated.amount
+                        customers[ci] = customers[ci].copy(balance = (customers[ci].balance + newEffect - oldEffect).coerceAtLeast(0.0))
+                        saveCustomers(context, customers)
+                    }
+                    val ti = customerTransactions.indexOfFirst { it.id == old.id }
+                    if (ti >= 0) customerTransactions[ti] = updated
+                    saveCustomerTransactions(context, customerTransactions)
+                },
+                onDeleteTransaction = { transaction ->
+                    val ci = customers.indexOfFirst { customer -> if (transaction.customerPhone.isNotBlank()) customer.phone == transaction.customerPhone else customer.name.equals(transaction.customerName, ignoreCase = true) }
+                    if (ci >= 0) {
+                        val effect = if (transaction.type == "Udhar") transaction.amount else -transaction.amount
+                        customers[ci] = customers[ci].copy(balance = (customers[ci].balance - effect).coerceAtLeast(0.0))
+                        saveCustomers(context, customers)
+                    }
+                    customerTransactions.removeAll { it.id == transaction.id }
+                    saveCustomerTransactions(context, customerTransactions)
                 }
             )
             5 -> ExpenseManagerScreen(expenses, sales, Modifier.padding(padding), { selected = 3 }, { e -> expenses.add(0, e); saveExpenses(context, expenses) }, { e -> expenses.remove(e); saveExpenses(context, expenses) })
@@ -2601,7 +2636,11 @@ private fun CustomersUdharScreen(
     onAddCustomer: (Customer) -> Unit,
     onUpdateBalance: (Int, Double) -> Unit,
     transactions: List<CustomerTransaction>,
-    onAddTransaction: (CustomerTransaction) -> Unit
+    onAddTransaction: (CustomerTransaction) -> Unit,
+    onUpdateCustomer: (Customer, Customer) -> Unit,
+    onDeleteCustomer: (Customer) -> Unit,
+    onUpdateTransaction: (CustomerTransaction, CustomerTransaction) -> Unit,
+    onDeleteTransaction: (CustomerTransaction) -> Unit
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var actionIndex by remember { mutableIntStateOf(-1) }
@@ -2609,6 +2648,10 @@ private fun CustomersUdharScreen(
     var amountText by remember { mutableStateOf("") }
     var historyCustomer by remember { mutableStateOf<Customer?>(null) }
     var ledgerCustomer by remember { mutableStateOf<Customer?>(null) }
+    var editingCustomer by remember { mutableStateOf<Customer?>(null) }
+    var deletingCustomer by remember { mutableStateOf<Customer?>(null) }
+    var editingTransaction by remember { mutableStateOf<CustomerTransaction?>(null) }
+    var deletingTransaction by remember { mutableStateOf<CustomerTransaction?>(null) }
     val context = LocalContext.current
     val totalUdhar = customers.sumOf { it.balance }
 
@@ -2646,6 +2689,12 @@ private fun CustomersUdharScreen(
             Icon(Icons.Default.PersonAdd, contentDescription = null)
             Spacer(Modifier.width(8.dp))
             Text("Add Customer")
+        }
+        OutlinedButton(onClick = { shareAllCustomersCsv(context, customers, transactions) },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
+            Icon(Icons.Default.TableChart, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Export Customers & Ledger (Excel)")
         }
         if (customers.isEmpty()) {
             Column(
@@ -2726,6 +2775,17 @@ private fun CustomersUdharScreen(
                                     Text("Add a mobile number to send a WhatsApp reminder.", color = Color.Gray, fontSize = 11.sp)
                                 }
                             }
+                            OutlinedButton(onClick = { shareCustomerLedgerPdf(context, customer, transactions) }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Default.PictureAsPdf, contentDescription = null); Spacer(Modifier.width(6.dp)); Text("Export Customer Statement (PDF)")
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = { editingCustomer = customer }, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Default.Edit, null); Spacer(Modifier.width(4.dp)); Text("Edit")
+                                }
+                                OutlinedButton(onClick = { deletingCustomer = customer }, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Default.Delete, null); Spacer(Modifier.width(4.dp)); Text("Delete")
+                                }
+                            }
                             Spacer(Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
@@ -2774,6 +2834,10 @@ private fun CustomersUdharScreen(
                                 Text("₹${money(entry.amount)}", color = Navy, fontWeight = FontWeight.SemiBold)
                                 Text(SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(entry.createdAt)), color = Color.Gray, fontSize = 12.sp)
                                 if (entry.note.isNotBlank()) Text(entry.note, color = Color.Gray, fontSize = 12.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { editingTransaction = entry }) { Text("Edit") }
+                                    TextButton(onClick = { deletingTransaction = entry }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                                }
                             }
                         }
                     }
@@ -2823,6 +2887,55 @@ private fun CustomersUdharScreen(
                 TextButton(onClick = { historyCustomer = null }) { Text("Close") }
             }
         )
+    }
+
+    if (editingCustomer != null) {
+        val original = editingCustomer!!
+        var name by remember(original) { mutableStateOf(original.name) }
+        var phone by remember(original) { mutableStateOf(original.phone) }
+        AlertDialog(onDismissRequest = { editingCustomer = null }, title = { Text("Edit Customer") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Customer name") }, singleLine = true)
+                OutlinedTextField(phone, { phone = it.filter(Char::isDigit).take(10) }, label = { Text("Mobile number") }, singleLine = true)
+            } },
+            confirmButton = { Button(onClick = {
+                if (name.isNotBlank()) { onUpdateCustomer(original, original.copy(name = name.trim(), phone = phone)); editingCustomer = null }
+            }, enabled = name.isNotBlank()) { Text("Save Changes") } },
+            dismissButton = { TextButton(onClick = { editingCustomer = null }) { Text("Cancel") } })
+    }
+    if (deletingCustomer != null) {
+        val customer = deletingCustomer!!
+        AlertDialog(onDismissRequest = { deletingCustomer = null }, title = { Text("Delete customer?") },
+            text = { Text("This removes the customer and their Udhar/Payment ledger entries. Sales and bills are not deleted.") },
+            confirmButton = { TextButton(onClick = { onDeleteCustomer(customer); deletingCustomer = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deletingCustomer = null }) { Text("Cancel") } })
+    }
+    if (editingTransaction != null) {
+        val original = editingTransaction!!
+        var type by remember(original) { mutableStateOf(original.type) }
+        var amount by remember(original) { mutableStateOf(original.amount.toString()) }
+        var note by remember(original) { mutableStateOf(original.note) }
+        AlertDialog(onDismissRequest = { editingTransaction = null }, title = { Text("Edit ledger entry") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = type == "Udhar", onClick = { type = "Udhar" }, label = { Text("Udhar") })
+                    FilterChip(selected = type == "Payment", onClick = { type = "Payment" }, label = { Text("Payment") })
+                }
+                OutlinedTextField(amount, { amount = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Amount (₹)") }, singleLine = true)
+                OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") }, singleLine = true)
+            } },
+            confirmButton = { Button(onClick = {
+                val value = amount.toDoubleOrNull()
+                if (value != null && value > 0.0) { onUpdateTransaction(original, original.copy(type = type, amount = value, note = note.trim())); editingTransaction = null }
+            }, enabled = (amount.toDoubleOrNull() ?: 0.0) > 0.0) { Text("Save Changes") } },
+            dismissButton = { TextButton(onClick = { editingTransaction = null }) { Text("Cancel") } })
+    }
+    if (deletingTransaction != null) {
+        val entry = deletingTransaction!!
+        AlertDialog(onDismissRequest = { deletingTransaction = null }, title = { Text("Delete ledger entry?") },
+            text = { Text("The customer balance will be adjusted by this entry's amount.") },
+            confirmButton = { TextButton(onClick = { onDeleteTransaction(entry); deletingTransaction = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deletingTransaction = null }) { Text("Cancel") } })
     }
 
     if (showAddDialog) {
@@ -3867,6 +3980,72 @@ private fun ProductDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+
+private fun shareAllCustomersCsv(context: Context, customers: List<Customer>, transactions: List<CustomerTransaction>) {
+    fun quote(value: String) = "\"" + value.replace("\"", "\"\"") + "\""
+    val rows = mutableListOf(listOf("Customer", "Phone", "Current Balance (INR)", "Date", "Type", "Amount (INR)", "Note"))
+    customers.forEach { customer ->
+        val ledger = transactions.filter { t -> if (customer.phone.isNotBlank()) t.customerPhone == customer.phone else t.customerName.equals(customer.name, ignoreCase = true) }
+        if (ledger.isEmpty()) rows.add(listOf(customer.name, customer.phone, money(customer.balance), "", "", "", ""))
+        else ledger.sortedBy { it.createdAt }.forEach { t ->
+            rows.add(listOf(customer.name, customer.phone, money(customer.balance),
+                SimpleDateFormat("dd MMM yyyy HH:mm", Locale.getDefault()).format(Date(t.createdAt)), t.type, money(t.amount), t.note))
+        }
+    }
+    val content = "\uFEFF" + rows.joinToString("\r\n") { row -> row.joinToString(",") { quote(it) } }
+    try {
+        val folder = File(context.cacheDir, "customer_statements").apply { mkdirs() }
+        val file = File(folder, "SmartDukaan_Customers_${System.currentTimeMillis()}.csv")
+        file.writeText(content, Charsets.UTF_8)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply { type = "text/csv"; putExtra(Intent.EXTRA_STREAM, uri); putExtra(Intent.EXTRA_SUBJECT, "Smart Dukaan - Customer Ledger Report"); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        context.startActivity(Intent.createChooser(send, "Export customer report"))
+    } catch (error: Exception) {
+        android.widget.Toast.makeText(context, "Could not export customers: ${error.localizedMessage ?: "Please try again."}", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
+
+private fun shareCustomerLedgerPdf(context: Context, customer: Customer, transactions: List<CustomerTransaction>) {
+    try {
+        val entries = transactions.filter { t -> if (customer.phone.isNotBlank()) t.customerPhone == customer.phone else t.customerName.equals(customer.name, ignoreCase = true) }.sortedBy { it.createdAt }
+        val document = PdfDocument()
+        val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+        val canvas = page.canvas
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.BLACK }
+        var y = 48f
+        fun line(value: String, size: Float = 12f, bold: Boolean = false) {
+            paint.textSize = size
+            paint.typeface = if (bold) Typeface.create(Typeface.DEFAULT, Typeface.BOLD) else Typeface.DEFAULT
+            canvas.drawText(value.take(88), 40f, y, paint)
+            y += size + 12f
+        }
+        line("SMART DUKAAN - CUSTOMER STATEMENT", 17f, true)
+        line("Customer: ${customer.name}", 13f, true)
+        line("Phone: ${customer.phone.ifBlank { "Not provided" }}")
+        line("Current pending balance: Rs. ${money(customer.balance)}", 13f, true)
+        line("Generated: ${SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())}")
+        y += 8f; line("TRANSACTION HISTORY", 13f, true)
+        if (entries.isEmpty()) line("No recorded Udhar or Payment transactions.")
+        entries.forEach { entry ->
+            if (y < 780f) {
+                line("${SimpleDateFormat("dd MMM yyyy hh:mm a", Locale.getDefault()).format(Date(entry.createdAt))} | ${entry.type} | Rs. ${money(entry.amount)}", 10f)
+                if (entry.note.isNotBlank() && y < 780f) line("Note: ${entry.note}", 9f)
+            }
+        }
+        document.finishPage(page)
+        val folder = File(context.cacheDir, "customer_statements").apply { mkdirs() }
+        val safe = customer.name.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val file = File(folder, "Customer_Statement_${safe}_${System.currentTimeMillis()}.pdf")
+        file.outputStream().use { document.writeTo(it) }
+        document.close()
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply { type = "application/pdf"; putExtra(Intent.EXTRA_STREAM, uri); putExtra(Intent.EXTRA_SUBJECT, "Customer statement - ${customer.name}"); addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        context.startActivity(Intent.createChooser(send, "Share customer statement"))
+    } catch (error: Exception) {
+        android.widget.Toast.makeText(context, "Could not create statement: ${error.localizedMessage ?: "Please try again."}", android.widget.Toast.LENGTH_LONG).show()
+    }
 }
 
 private fun money(value: Double): String =
