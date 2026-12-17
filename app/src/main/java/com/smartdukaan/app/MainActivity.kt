@@ -1719,14 +1719,51 @@ private fun SupplierManagementScreen(
                 item {
                     var selectedHistorySupplier by remember { mutableStateOf("All suppliers") }
                     var historySupplierMenu by remember { mutableStateOf(false) }
+                    var selectedHistoryDateRange by remember { mutableStateOf("All dates") }
+                    var historyDateMenu by remember { mutableStateOf(false) }
+                    var customStartDate by remember { mutableStateOf("") }
+                    var customEndDate by remember { mutableStateOf("") }
                     val filteredSuppliers = if (selectedHistorySupplier == "All suppliers") suppliers else suppliers.filter { it.name == selectedHistorySupplier }
-                    val transactions = filteredSuppliers.flatMap { supplier ->
+                    val allTransactions = filteredSuppliers.flatMap { supplier ->
                         supplier.purchases.map { purchase ->
                             Triple(purchase.createdAt, "Purchase • ${supplier.name}", "Amount ₹${money(purchase.amount)} • Paid ₹${money(purchase.paid)}" + if (purchase.note.isBlank()) "" else " • ${purchase.note}")
                         } + supplier.payments.map { payment ->
                             Triple(payment.createdAt, "Payment • ${supplier.name}", "Paid ₹${money(payment.amount)}" + if (payment.note.isBlank()) "" else " • ${payment.note}")
                         }
-                    }.sortedByDescending { it.first }.take(30)
+                    }.sortedByDescending { it.first }
+                    val calendar = java.util.Calendar.getInstance()
+                    calendar.set(java.util.Calendar.HOUR_OF_DAY, 0)
+                    calendar.set(java.util.Calendar.MINUTE, 0)
+                    calendar.set(java.util.Calendar.SECOND, 0)
+                    calendar.set(java.util.Calendar.MILLISECOND, 0)
+                    val todayStart = calendar.timeInMillis
+                    val dateFormatter = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+                    val customStart = runCatching { dateFormatter.parse(customStartDate)?.time }.getOrNull()
+                    val customEnd = runCatching {
+                        dateFormatter.parse(customEndDate)?.let { parsed ->
+                            java.util.Calendar.getInstance().apply {
+                                time = parsed
+                                set(java.util.Calendar.HOUR_OF_DAY, 23)
+                                set(java.util.Calendar.MINUTE, 59)
+                                set(java.util.Calendar.SECOND, 59)
+                                set(java.util.Calendar.MILLISECOND, 999)
+                            }.timeInMillis
+                        }
+                    }.getOrNull()
+                    val rangeStart = when (selectedHistoryDateRange) {
+                        "Today" -> todayStart
+                        "This Week" -> todayStart - ((calendar.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7) * 24L * 60L * 60L * 1000L
+                        "This Month" -> todayStart - (calendar.get(java.util.Calendar.DAY_OF_MONTH) - 1) * 24L * 60L * 60L * 1000L
+                        "Custom range" -> customStart
+                        else -> null
+                    }
+                    val rangeEnd = if (selectedHistoryDateRange == "Custom range") customEnd else if (rangeStart != null) System.currentTimeMillis() else null
+                    val customDatesValid = selectedHistoryDateRange != "Custom range" ||
+                        (customStart != null && customEnd != null && customStart <= customEnd)
+                    val transactions = if (!customDatesValid) emptyList() else allTransactions.filter { transaction ->
+                        (rangeStart == null || transaction.first >= rangeStart) &&
+                            (rangeEnd == null || transaction.first <= rangeEnd)
+                    }.take(30)
                     Card(colors = CardDefaults.cardColors(containerColor = Color.White), shape = RoundedCornerShape(14.dp)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             Text("Supplier transaction history", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -1745,8 +1782,44 @@ private fun SupplierManagementScreen(
                                     }
                                 }
                             }
+                            Box {
+                                OutlinedButton(onClick = { historyDateMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(selectedHistoryDateRange)
+                                    Spacer(Modifier.weight(1f))
+                                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                                }
+                                DropdownMenu(expanded = historyDateMenu, onDismissRequest = { historyDateMenu = false }) {
+                                    listOf("All dates", "Today", "This Week", "This Month", "Custom range").forEach { rangeOption ->
+                                        DropdownMenuItem(text = { Text(rangeOption) }, onClick = {
+                                            selectedHistoryDateRange = rangeOption
+                                            historyDateMenu = false
+                                        })
+                                    }
+                                }
+                            }
+                            if (selectedHistoryDateRange == "Custom range") {
+                                OutlinedTextField(
+                                    value = customStartDate,
+                                    onValueChange = { customStartDate = it.take(10) },
+                                    label = { Text("Start date (YYYY-MM-DD)") },
+                                    placeholder = { Text("2026-12-01") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = customEndDate,
+                                    onValueChange = { customEndDate = it.take(10) },
+                                    label = { Text("End date (YYYY-MM-DD)") },
+                                    placeholder = { Text("2026-12-17") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (!customDatesValid) {
+                                    Text("Enter valid dates in YYYY-MM-DD format. Start date must not be after end date.", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                                }
+                            }
                             if (transactions.isEmpty()) {
-                                Text("No supplier transactions recorded yet.", color = Color.Gray, fontSize = 12.sp)
+                                Text(if (customDatesValid) "No supplier transactions found for this filter." else "Correct the custom date range to view transactions.", color = Color.Gray, fontSize = 12.sp)
                             } else {
                                 transactions.forEachIndexed { index, transaction ->
                                     if (index > 0) HorizontalDivider(color = Color(0xFFE5EAF2))
@@ -1757,7 +1830,7 @@ private fun SupplierManagementScreen(
                                     }
                                 }
                             }
-                            Text("Showing the latest 30 purchases and payments for the selected supplier.", color = Color.Gray, fontSize = 11.sp)
+                            Text("Showing up to 30 latest purchases and payments matching the supplier and date filters.", color = Color.Gray, fontSize = 11.sp)
                         }
                     }
                 }
