@@ -104,6 +104,15 @@ private data class Expense(val createdAt: Long, val category: String, val amount
 private data class SupplierPurchase(val createdAt: Long, val amount: Double, val paid: Double, val note: String = "", val dueAt: Long = 0L)
 private data class SupplierPayment(val createdAt: Long, val amount: Double, val note: String = "")
 private data class Supplier(val name: String, val phone: String, val purchases: List<SupplierPurchase> = emptyList(), val payments: List<SupplierPayment> = emptyList())
+private data class SupplierPaymentHistoryEntry(val createdAt: Long, val supplierName: String, val amount: Double, val balanceAfter: Double)
+
+private fun supplierBalanceAfterPayment(supplier: Supplier, at: Long): Double {
+    val purchasesUpToDate = supplier.purchases.filter { it.createdAt <= at }
+    val paymentsUpToDate = supplier.payments.filter { it.createdAt <= at }
+    return (purchasesUpToDate.sumOf { it.amount } -
+        purchasesUpToDate.sumOf { it.paid } -
+        paymentsUpToDate.sumOf { it.amount }).coerceAtLeast(0.0)
+}
 
 private fun loadSuppliers(context: Context): List<Supplier> {
     val raw = context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE).getString("suppliers", "[]") ?: "[]"
@@ -1557,9 +1566,12 @@ private fun SupplierManagementScreen(
         if (pending > 0.0 && dueAt != null) Triple(supplier, pending, dueAt) else null
     }.sortedBy { it.third }
     val paymentHistory = suppliers.flatMap { supplier ->
-        supplier.purchases.filter { it.paid > 0 }.map { Triple(it.createdAt, supplier.name, it.paid) } +
-            supplier.payments.map { Triple(it.createdAt, supplier.name, it.amount) }
-    }.sortedByDescending { it.first }.take(10)
+        supplier.purchases.filter { it.paid > 0 }.map {
+            SupplierPaymentHistoryEntry(it.createdAt, supplier.name, it.paid, supplierBalanceAfterPayment(supplier, it.createdAt))
+        } + supplier.payments.map {
+            SupplierPaymentHistoryEntry(it.createdAt, supplier.name, it.amount, supplierBalanceAfterPayment(supplier, it.createdAt))
+        }
+    }.sortedByDescending { it.createdAt }.take(10)
 
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1610,13 +1622,13 @@ private fun SupplierManagementScreen(
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Recent supplier payment history", color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             paymentHistory.forEach { entry ->
-                                val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(entry.first))
+                                val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(entry.createdAt))
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(entry.second, color = Navy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Text(date, color = Color.Gray, fontSize = 11.sp)
+                                        Text(entry.supplierName, color = Navy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                        Text(date + " • Remaining ₹" + money(entry.balanceAfter), color = Color.Gray, fontSize = 11.sp)
                                     }
-                                    Text("₹" + money(entry.third), color = Teal, fontWeight = FontWeight.Bold)
+                                    Text("₹" + money(entry.amount), color = Teal, fontWeight = FontWeight.Bold)
                                 }
                             }
                             Text("Showing the latest 10 payments across all suppliers.", color = Color.Gray, fontSize = 11.sp)
@@ -1748,10 +1760,11 @@ private fun SupplierManagementScreen(
                             val noteText = if (p.note.isBlank()) "" else " • " + p.note
                             Text("$date • Purchase ₹${money(p.amount)} • Paid initially ₹${money(p.paid)}$noteText", color = Color.Gray, fontSize = 11.sp)
                         }
-                        supplier.payments.forEach { p ->
+                        supplier.payments.sortedByDescending { it.createdAt }.forEach { p ->
                             val date = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(p.createdAt))
                             val noteText = if (p.note.isBlank()) "" else " • " + p.note
-                            Text("$date • Payment ₹${money(p.amount)}$noteText", color = Teal, fontSize = 11.sp)
+                            val remaining = supplierBalanceAfterPayment(supplier, p.createdAt)
+                            Text("$date • Payment ₹${money(p.amount)} • Remaining ₹${money(remaining)}$noteText", color = Teal, fontSize = 11.sp)
                         }
                         if (supplier.purchases.isEmpty()) Text("No purchases recorded yet.", color = Color.Gray, fontSize = 12.sp)
                         OutlinedButton(onClick = { shareSupplierStatement(context, supplier) }, modifier = Modifier.fillMaxWidth()) {
