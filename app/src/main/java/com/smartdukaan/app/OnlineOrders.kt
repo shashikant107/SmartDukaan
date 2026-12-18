@@ -36,7 +36,7 @@ private val OrdersNavy = Color(0xFF172B4D)
 private val OrdersTeal = Color(0xFF00897B)
 private fun ordersMoney(value: Double): String = String.format(Locale.US, "%.2f", value)
 
-private data class OnlineOrderLine(val name: String, val quantity: Int, val unitPrice: Double)
+private data class OnlineOrderLine(val productId: String, val name: String, val quantity: Int, val unitPrice: Double)
 private data class OnlineOrder(
     val id: String,
     val customerName: String,
@@ -92,7 +92,7 @@ private suspend fun ownerOrdersRequest(baseUrl: String, token: String): List<Onl
                 item.optString("customerPhone"),
                 (0 until lines.length()).map { lineIndex ->
                     val line = lines.getJSONObject(lineIndex)
-                    OnlineOrderLine(line.optString("productName"), line.optInt("quantity"), line.optDouble("unitPrice"))
+                    OnlineOrderLine(line.optString("productId"), line.optString("productName"), line.optInt("quantity"), line.optDouble("unitPrice"))
                 },
                 item.optDouble("totalAmount"),
                 item.optString("status"),
@@ -104,7 +104,7 @@ private suspend fun ownerOrdersRequest(baseUrl: String, token: String): List<Onl
     }
 }
 
-private suspend fun updateOwnerOrderRequest(baseUrl: String, token: String, orderId: String, status: String) = withContext(Dispatchers.IO) {
+private suspend fun updateOwnerOrderRequest(baseUrl: String, token: String, orderId: String, status: String): JSONObject = withContext(Dispatchers.IO) {
     val connection = (URL(baseUrl.trimEnd('/') + "/api/owner/orders/" + orderId).openConnection() as HttpURLConnection).apply {
         requestMethod = "PATCH"
         connectTimeout = 15000
@@ -118,7 +118,7 @@ private suspend fun updateOwnerOrderRequest(baseUrl: String, token: String, orde
         connection.outputStream.bufferedWriter(Charsets.UTF_8).use {
             it.write(JSONObject().put("status", status).toString())
         }
-        apiResponse(connection)
+        JSONObject(apiResponse(connection))
     } finally {
         connection.disconnect()
     }
@@ -180,7 +180,8 @@ private suspend fun publishCatalogRequest(
 @Composable
 internal fun OnlineOrdersScreen(
     modifier: Modifier = Modifier,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onStockChanged: (Map<String, Int>) -> Unit
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("smart_dukaan", Context.MODE_PRIVATE) }
@@ -234,7 +235,17 @@ internal fun OnlineOrdersScreen(
             try {
                 val token = firebaseIdToken()
                 if (token.isBlank()) throw IllegalStateException("Please sign in again.")
-                updateOwnerOrderRequest(base, token, order.id, nextStatus)
+                val updateResult = updateOwnerOrderRequest(base, token, order.id, nextStatus)
+                if (nextStatus == "accepted") {
+                    val stockRows = updateResult.optJSONArray("stocks") ?: JSONArray()
+                    val stockUpdates = buildMap {
+                        for (index in 0 until stockRows.length()) {
+                            val row = stockRows.getJSONObject(index)
+                            put(row.optString("productId"), row.optInt("stock"))
+                        }
+                    }
+                    if (stockUpdates.isNotEmpty()) onStockChanged(stockUpdates)
+                }
                 orders = ownerOrdersRequest(base, token)
                 loaded = true
                 prefs.edit().putString("orders_worker_url", base).apply()
