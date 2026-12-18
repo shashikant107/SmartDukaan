@@ -178,16 +178,13 @@ async function handle(request, env) {
     if (!(allowed[order.status] || []).includes(next)) return json({ error: "This status change is not allowed." }, 409);
     if (next === "accepted") {
       const items = JSON.parse(order.items_json);
-      const checks = items.map(i => env.DB.prepare("SELECT stock FROM sd_products WHERE shop_id=? AND product_id=?").bind(uid,i.productId));
-      const stocks = await Promise.all(checks.map(s => s.first()));
-      if (stocks.some((s,i) => !s || s.stock < items[i].quantity)) return json({ error: "Not enough stock to accept this order. Refresh catalog first." }, 409);
-      const statements = [
-        env.DB.prepare("UPDATE sd_orders SET status='accepted',updated_at=? WHERE order_id=? AND shop_id=? AND status='pending'").bind(now(),path[3]),
-        ...items.map(i => env.DB.prepare("UPDATE sd_products SET stock=stock-?,updated_at=? WHERE shop_id=? AND product_id=? AND stock>=? AND EXISTS(SELECT 1 FROM sd_orders WHERE order_id=? AND status='accepted')").bind(i.quantity,now(),uid,i.productId,i.quantity,path[3]))
-      ];
-      await env.DB.batch(statements);
-      const updated = await env.DB.prepare("SELECT status FROM sd_orders WHERE order_id=? AND shop_id=?").bind(path[3],uid).first();
-      if (updated?.status !== "accepted") return json({ error: "Order was already processed." }, 409);
+      const token = crypto.randomUUID();
+      const stamp = now();
+      const claim = env.DB.prepare("UPDATE sd_orders SET status='accepted',stock_deduction_token=?,updated_at=? WHERE order_id=? AND shop_id=? AND status='pending' AND stock_deduction_token IS NULL AND NOT EXISTS (SELECT 1 FROM sd_order_items oi LEFT JOIN sd_products p ON p.shop_id=oi.shop_id AND p.product_id=oi.product_id WHERE oi.order_id=? AND (p.product_id IS NULL OR p.stock<oi.quantity))").bind(token,stamp,path[3],uid,path[3]);
+      const deductions = items.map(i => env.DB.prepare("UPDATE sd_products SET stock=stock-?,updated_at=? WHERE shop_id=? AND product_id=? AND stock>=? AND EXISTS(SELECT 1 FROM sd_orders WHERE order_id=? AND status='accepted' AND stock_deduction_token=?)").bind(i.quantity,stamp,uid,i.productId,i.quantity,path[3],token));
+      await env.DB.batch([claim,...deductions]);
+      const updated = await env.DB.prepare("SELECT status,stock_deduction_token FROM sd_orders WHERE order_id=? AND shop_id=?").bind(path[3],uid).first();
+      if (updated?.status !== "accepted" || updated?.stock_deduction_token !== token) return json({ error: "Order was already processed or stock is insufficient." }, 409);
       return json({ ok:true, status:"accepted", message:"Order accepted. Stock deduction was recorded." });
     }
     const changed = await env.DB.prepare("UPDATE sd_orders SET status=?,updated_at=? WHERE order_id=? AND shop_id=? AND status=?").bind(next,now(),path[3],uid,order.status).run();
