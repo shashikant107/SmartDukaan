@@ -110,8 +110,16 @@ private suspend fun publishCatalogRequest(
     val products = JSONArray()
     for (index in 0 until saved.length()) {
         val product = saved.optJSONObject(index) ?: continue
-        val id = product.optString("id").trim()
         val name = product.optString("name").trim()
+        val barcode = product.optString("barcode").trim()
+        // Older saved products do not persist their generated ID. Recreate the
+        // exact stable ID used by MainActivity.loadProducts() for those records.
+        val savedId = product.optString("id").trim()
+        val id = savedId.ifBlank {
+            java.util.UUID.nameUUIDFromBytes(
+                "${barcode}|${name}|${index}".toByteArray(Charsets.UTF_8)
+            ).toString()
+        }
         val price = product.optDouble("sellingPrice", Double.NaN)
         val stock = product.optInt("stock", 0)
         if (id.isBlank() || name.isBlank() || !price.isFinite() || price < 0 || stock < 0) continue
