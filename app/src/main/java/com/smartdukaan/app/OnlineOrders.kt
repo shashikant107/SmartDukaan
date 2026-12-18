@@ -138,7 +138,7 @@ internal fun OnlineOrdersScreen(
         }
         Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Cloudflare Worker URL", color = Navy, fontWeight = FontWeight.SemiBold)
+                Text("Cloudflare Worker URL", color = OrdersNavy, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
                     value = workerUrl,
                     onValueChange = { workerUrl = it; error = null },
@@ -167,17 +167,17 @@ internal fun OnlineOrdersScreen(
                     Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(order.customerName, color = Navy, fontWeight = FontWeight.Bold)
+                                Text(order.customerName, color = OrdersNavy, fontWeight = FontWeight.Bold)
                                 Text(order.status.replaceFirstChar { it.uppercase() }, color = if (order.status == "pending") Color(0xFFD07818) else OrdersTeal, fontWeight = FontWeight.SemiBold)
                             }
                             Text(order.customerPhone, color = Color.Gray, fontSize = 12.sp)
                             order.items.forEach { line ->
-                                Text("${line.name} × ${line.quantity}  •  ₹${ordersMoney(line.unitPrice * line.quantity)}", color = Navy, fontSize = 13.sp)
+                                Text("${line.name} × ${line.quantity}  •  ₹${ordersMoney(line.unitPrice * line.quantity)}", color = OrdersNavy, fontSize = 13.sp)
                             }
                             HorizontalDivider()
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Pickup • Pay at shop", color = Color.Gray, fontSize = 11.sp)
-                                Text("₹${ordersMoney(order.total)}", color = Navy, fontWeight = FontWeight.Bold)
+                                Text("₹${ordersMoney(order.total)}", color = OrdersNavy, fontWeight = FontWeight.Bold)
                             }
                             Text("Order ${order.id.take(8)} • ${SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(order.createdAt * 1000))}", color = Color.Gray, fontSize = 10.sp)
                         }
