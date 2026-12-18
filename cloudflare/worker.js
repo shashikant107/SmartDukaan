@@ -15,7 +15,7 @@ async function verifyFirebaseToken(request, env) {
   if (head.alg !== "RS256" || !head.kid) throw new Error("Invalid sign-in token.");
   if (claims.aud !== env.FIREBASE_PROJECT_ID ||
       claims.iss !== "https://securetoken.google.com/" + env.FIREBASE_PROJECT_ID ||
-      !claims.sub || claims.sub !== claims.user_id && claims.user_id ||
+      !claims.sub || (claims.user_id && claims.sub !== claims.user_id) ||
       !claims.exp || claims.exp <= now() || !claims.iat || claims.iat > now() + 60) {
     throw new Error("Sign-in token expired or invalid.");
   }
@@ -38,20 +38,42 @@ async function verifyFirebaseToken(request, env) {
   return claims.sub;
 }
 
-// Extract SubjectPublicKeyInfo from the X.509 certificate DER using a small DER reader.
+// Extract SubjectPublicKeyInfo from the TBSCertificate sequence.
 async function extractSpki(buffer) {
   const bytes = new Uint8Array(buffer);
   let i = 0;
-  const readLen = () => { let n = bytes[i++]; if (n < 128) return n; const count = n & 127; n = 0; for (let j = 0; j < count; j++) n = n * 256 + bytes[i++]; return n; };
-  const skip = () => { const tag = bytes[i++]; const len = readLen(); const start = i; i += len; return { tag, start, len }; };
-  if (bytes[i++] !== 0x30) throw new Error("Bad certificate.");
-  readLen();
-  skip(); skip();
-  const bitString = skip();
-  if (bitString.tag !== 0x03) throw new Error("Bad certificate key.");
-  const start = bitString.start + 1;
-  const end = bitString.start + bitString.len;
-  return bytes.slice(start, end).buffer;
+  const readTlv = () => {
+    const start = i;
+    const tag = bytes[i++];
+    let length = bytes[i++];
+    if (length & 0x80) {
+      const count = length & 0x7f;
+      if (!count || count > 4) throw new Error("Bad certificate length.");
+      length = 0;
+      for (let n = 0; n < count; n++) length = length * 256 + bytes[i++];
+    }
+    const valueStart = i;
+    const end = valueStart + length;
+    if (end > bytes.length) throw new Error("Truncated certificate.");
+    i = end;
+    return { tag, start, valueStart, end };
+  };
+  const cert = readTlv();
+  if (cert.tag !== 0x30) throw new Error("Bad certificate.");
+  i = cert.valueStart;
+  const tbs = readTlv();
+  if (tbs.tag !== 0x30) throw new Error("Bad certificate body.");
+  const tbsEnd = tbs.end;
+  i = tbs.valueStart;
+  if (bytes[i] === 0xa0) readTlv(); // optional version
+  readTlv(); // serial number
+  readTlv(); // signature algorithm
+  readTlv(); // issuer
+  readTlv(); // validity
+  readTlv(); // subject
+  const spki = readTlv();
+  if (spki.tag !== 0x30 || spki.end > tbsEnd) throw new Error("Certificate public key missing.");
+  return bytes.slice(spki.start, spki.end).buffer;
 }
 
 function cors(request) {
