@@ -1,0 +1,12 @@
+name = "smart-dukaan-orders"
+main = "worker.js"
+compatibility_date = "2026-12-18"
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT_ID = "smart-dukaan-406c7"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "smart-dukaan-db"
+database_id = "f33366f2-18eb-42c9-8762-a00ec79876d3"
