@@ -221,7 +221,7 @@ async function handle(request, env) {
   if (request.method === "GET" && path[0] === "shop" && path[1]) {
     const data = await catalog(env, path[1]);
     if (!data) return new Response("Shop not found or not published.", {status:404,headers:{"content-type":"text/plain; charset=utf-8"}});
-    return new Response(storefrontHtml(data, url.origin), { headers: { "content-type":"text/html; charset=utf-8", "cache-control":"no-store", "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://www.gstatic.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com; frame-src https://www.google.com https://recaptcha.google.com; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
+    return new Response(storefrontHtml(data, url.origin), { headers: { "content-type":"text/html; charset=utf-8", "cache-control":"no-store", "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://www.gstatic.com https://www.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://www.google.com; frame-src https://www.google.com https://recaptcha.google.com https://www.recaptcha.net; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
   }
   return json({ error: "Not found." }, 404);
 }
