@@ -28,6 +28,10 @@ import java.util.Date
 import java.util.Locale
 import kotlin.coroutines.resume
 
+private val OrdersNavy = Color(0xFF172B4D)
+private val OrdersTeal = Color(0xFF00897B)
+private fun ordersMoney(value: Double): String = String.format(Locale.US, "%.2f", value)
+
 private data class OnlineOrderLine(val name: String, val quantity: Int, val unitPrice: Double)
 private data class OnlineOrder(
     val id: String,
@@ -128,7 +132,7 @@ internal fun OnlineOrdersScreen(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Row {
                 TextButton(onClick = onBack) { Text("‹ Back") }
-                Text("Online Orders", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("Online Orders", color = OrdersNavy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
             IconButton(onClick = { refresh() }, enabled = !busy) { Icon(Icons.Default.Refresh, contentDescription = "Refresh orders") }
         }
@@ -164,16 +168,16 @@ internal fun OnlineOrdersScreen(
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(order.customerName, color = Navy, fontWeight = FontWeight.Bold)
-                                Text(order.status.replaceFirstChar { it.uppercase() }, color = if (order.status == "pending") Color(0xFFD07818) else Teal, fontWeight = FontWeight.SemiBold)
+                                Text(order.status.replaceFirstChar { it.uppercase() }, color = if (order.status == "pending") Color(0xFFD07818) else OrdersTeal, fontWeight = FontWeight.SemiBold)
                             }
                             Text(order.customerPhone, color = Color.Gray, fontSize = 12.sp)
                             order.items.forEach { line ->
-                                Text("${line.name} × ${line.quantity}  •  ₹${money(line.unitPrice * line.quantity)}", color = Navy, fontSize = 13.sp)
+                                Text("${line.name} × ${line.quantity}  •  ₹${ordersMoney(line.unitPrice * line.quantity)}", color = Navy, fontSize = 13.sp)
                             }
                             HorizontalDivider()
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Pickup • Pay at shop", color = Color.Gray, fontSize = 11.sp)
-                                Text("₹${money(order.total)}", color = Navy, fontWeight = FontWeight.Bold)
+                                Text("₹${ordersMoney(order.total)}", color = Navy, fontWeight = FontWeight.Bold)
                             }
                             Text("Order ${order.id.take(8)} • ${SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(order.createdAt * 1000))}", color = Color.Gray, fontSize = 10.sp)
                         }
