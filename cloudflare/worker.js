@@ -114,7 +114,9 @@ async function handle(request, env) {
     if (!Array.isArray(data.products) || data.products.length > 1000) return json({ error: "Invalid product list." }, 400);
     const stamp = now();
     const statements = [
-      env.DB.prepare("INSERT INTO sd_shops(shop_id,shop_name,is_published,updated_at) VALUES(?,?,1,?) ON CONFLICT(shop_id) DO UPDATE SET shop_name=excluded.shop_name, updated_at=excluded.updated_at").bind(uid, shopName, stamp)
+      env.DB.prepare("INSERT INTO sd_shops(shop_id,shop_name,is_published,updated_at) VALUES(?,?,1,?) ON CONFLICT(shop_id) DO UPDATE SET shop_name=excluded.shop_name, updated_at=excluded.updated_at").bind(uid, shopName, stamp),
+      // Mark the previous catalog unavailable first; products in this publish are re-enabled below.
+      env.DB.prepare("UPDATE sd_products SET is_available=0,updated_at=? WHERE shop_id=?").bind(stamp, uid)
     ];
     const seen = new Set();
     for (const p of data.products) {
@@ -144,11 +146,18 @@ async function handle(request, env) {
     const current = await catalog(env, shopId);
     if (!current) return json({ error: "Shop is unavailable." }, 404);
     const available = new Map(current.products.map(p => [p.product_id, p]));
-    const items = []; let total = 0;
+    // Merge repeated cart rows so combined quantity is checked against available stock.
+    const requested = new Map();
     for (const item of data.items) {
-      const p = available.get(String(item.productId || ""));
-      const qty = Math.floor(Number(item.quantity));
-      if (!p || !Number.isInteger(qty) || qty < 1 || qty > 99 || p.stock < qty) return json({ error: "A product is unavailable or has insufficient stock. Refresh the shop and try again." }, 409);
+      const id = String(item.productId || "");
+      const qty = Number(item.quantity);
+      if (!Number.isInteger(qty) || qty < 1 || qty > 99) return json({ error: "Invalid product quantity." }, 400);
+      requested.set(id, (requested.get(id) || 0) + qty);
+    }
+    const items = []; let total = 0;
+    for (const [id, qty] of requested) {
+      const p = available.get(id);
+      if (!p || qty > 99 || p.stock < qty) return json({ error: "A product is unavailable or has insufficient stock. Refresh the shop and try again." }, 409);
       items.push({ productId: p.product_id, productName: p.name, quantity: qty, unitPrice: p.selling_price });
       total += p.selling_price * qty;
     }
@@ -206,8 +215,8 @@ function storefrontHtml(data, origin) {
   *{box-sizing:border-box}body{margin:0;background:#f4f6fb;color:#15243a;font:16px system-ui}header{background:#10243e;color:white;padding:22px 18px}header h1{margin:0;font-size:23px}header p{margin:5px 0 0;color:#c8d7ec}.wrap{max-width:760px;margin:auto;padding:16px}.products{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.card,.panel{background:white;border:1px solid #e4e9f1;border-radius:14px;padding:15px}.card h3{margin:0 0 5px;font-size:17px}.muted{color:#68778c;font-size:13px}.price{font-weight:750;font-size:18px;margin:9px 0}.btn{border:0;border-radius:9px;background:#246bce;color:white;padding:10px 14px;font-weight:650}.btn:disabled{opacity:.4}.qty{display:flex;align-items:center;gap:12px}.qty button{width:32px;height:32px;border:1px solid #d5deea;border-radius:8px;background:white}.panel{margin-top:16px}.panel input{width:100%;padding:12px;border:1px solid #ccd5e2;border-radius:9px;margin:6px 0 12px;font:inherit}.row{display:flex;justify-content:space-between;gap:12px;margin:9px 0}.total{font-size:20px;font-weight:800}.notice{padding:12px;background:#eaf2ff;border-radius:10px;margin-top:12px}.empty{padding:30px;text-align:center;color:#68778c}
   </style><header><div class="wrap"><h1>${escapeHtml(data.shop.name)}</h1><p>Order online · Collect at the shop · Pay by Cash or UPI</p></div></header><main class="wrap"><h2>Available products</h2><div id="products" class="products"></div><section class="panel"><h2>Your pickup order</h2><div id="cart"></div><label>Your name<input id="name" maxlength="80" autocomplete="name" placeholder="Customer name"></label><label>Mobile number<input id="phone" maxlength="16" inputmode="tel" autocomplete="tel" placeholder="10-digit mobile number"></label><button id="place" class="btn" style="width:100%">Place pickup order</button><div class="muted" style="margin-top:10px">Payment is made at the shop when you collect your order.</div><div id="message" role="status"></div></section></main><script>
   const DATA=${safe};const cart={};const money=n=>'₹'+Number(n).toFixed(2);const el=id=>document.getElementById(id);
-  function render(){el('products').innerHTML=DATA.products.length?DATA.products.map(p=>'<article class="card"><h3>'+esc(p.name)+'</h3><div class="muted">'+esc(p.category||'')+'</div><div class="price">'+money(p.selling_price)+'</div><div class="row"><span class="muted">'+p.stock+' available</span><button class="btn" onclick="add(\''+escAttr(p.product_id)+'\')">Add</button></div></article>').join(''):'<div class="empty">No products available right now.</div>';const rows=DATA.products.filter(p=>cart[p.product_id]).map(p=>'<div class="row"><span>'+esc(p.name)+' × '+cart[p.product_id]+'</span><b>'+money(p.selling_price*cart[p.product_id])+'</b></div>').join('');const total=DATA.products.reduce((s,p)=>s+(cart[p.product_id]||0)*p.selling_price,0);el('cart').innerHTML=rows||'<p class="muted">Your cart is empty.</p>'+(rows?'<div class="row total"><span>Total</span><span>'+money(total)+'</span></div>':'');el('place').disabled=!total;}
-  function add(id){const p=DATA.products.find(x=>x.product_id===id);if(p&&(cart[id]||0)<Math.min(99,p.stock))cart[id]=(cart[id]||0)+1;render();}
+  function render(){el('products').innerHTML=DATA.products.length?DATA.products.map(p=>'<article class="card"><h3>'+esc(p.name)+'</h3><div class="muted">'+esc(p.category||'')+'</div><div class="price">'+money(p.selling_price)+'</div><div class="row"><span class="muted">'+p.stock+' available</span><button class="btn" onclick="add(\\''+escAttr(p.product_id)+'\\')">Add</button></div></article>').join(''):'<div class="empty">No products available right now.</div>';const rows=DATA.products.filter(p=>cart[p.product_id]).map(p=>'<div class="row"><span>'+esc(p.name)+' × '+cart[p.product_id]+'</span><span><b>'+money(p.selling_price*cart[p.product_id])+'</b> <button class="qtybtn" onclick="removeOne(\\''+escAttr(p.product_id)+'\\')">−</button></span></div>').join('');const total=DATA.products.reduce((s,p)=>s+(cart[p.product_id]||0)*p.selling_price,0);el('cart').innerHTML=rows?(rows+'<div class="row total"><span>Total</span><span>'+money(total)+'</span></div>'):'<p class="muted">Your cart is empty.</p>';el('place').disabled=!total;}
+  function add(id){const p=DATA.products.find(x=>x.product_id===id);if(p&&(cart[id]||0)<Math.min(99,p.stock))cart[id]=(cart[id]||0)+1;render();}function removeOne(id){if(cart[id]){cart[id]--;if(!cart[id])delete cart[id];}render();}
   function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}function escAttr(s){return String(s).replace(/[^a-zA-Z0-9_-]/g,'');}
   el('place').onclick=async()=>{const customerName=el('name').value.trim(),customerPhone=el('phone').value.trim(),items=Object.entries(cart).map(([productId,quantity])=>({productId,quantity}));if(customerName.length<2||customerPhone.replace(/\D/g,'').length<10||!items.length){el('message').textContent='Enter your name, valid mobile number and add products.';return;}el('place').disabled=true;el('message').textContent='Placing your order…';try{const r=await fetch('/api/shop/'+encodeURIComponent(DATA.shop.id)+'/orders',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customerName,customerPhone,items})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not place order.');el('message').innerHTML='<div class="notice"><b>Order placed!</b><br>Order ID: '+esc(d.orderId)+'<br>Total: '+money(d.totalAmount)+'<br>Please collect at the shop and pay by Cash or UPI.</div>';Object.keys(cart).forEach(k=>delete cart[k]);render();}catch(e){el('message').textContent=e.message;}finally{el('place').disabled=false;}};
   render();
