@@ -194,7 +194,8 @@ async function handle(request, env) {
       await env.DB.batch([claim,...deductions]);
       const updated = await env.DB.prepare("SELECT status,stock_deduction_token FROM sd_orders WHERE order_id=? AND shop_id=?").bind(path[3],uid).first();
       if (updated?.status !== "accepted" || updated?.stock_deduction_token !== token) return json({ error: "Order was already processed or stock is insufficient." }, 409);
-      return json({ ok:true, status:"accepted", message:"Order accepted. Stock deduction was recorded." });
+      const stockRows = await env.DB.prepare("SELECT product_id,stock FROM sd_products WHERE shop_id=? AND product_id IN (SELECT product_id FROM sd_order_items WHERE order_id=?)").bind(uid,path[3]).all();
+      return json({ ok:true, status:"accepted", message:"Order accepted. Stock deducted.", stocks:(stockRows.results || []).map(p => ({ productId:p.product_id, stock:p.stock })) });
     }
     const changed = await env.DB.prepare("UPDATE sd_orders SET status=?,updated_at=? WHERE order_id=? AND shop_id=? AND status=?").bind(next,now(),path[3],uid,order.status).run();
     if (!changed.meta?.changes) return json({ error:"Order was updated by another request." },409);
