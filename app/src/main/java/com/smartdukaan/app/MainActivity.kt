@@ -81,7 +81,8 @@ private data class Product(
     val sellingPrice: Double,
     val stock: Int,
     val expiryDate: String = "",
-    val barcode: String = ""
+    val barcode: String = "",
+    val id: String = java.util.UUID.randomUUID().toString()
 )
 
 private data class SaleItem(
@@ -289,14 +290,23 @@ private fun loadProducts(context: Context): List<Product> {
         val array = JSONArray(saved)
         (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
+            val name = item.optString("name")
+            val barcode = item.optString("barcode")
+            val savedId = item.optString("id")
+            val stableId = savedId.ifBlank {
+                java.util.UUID.nameUUIDFromBytes(
+                    "${barcode}|${name}|${index}".toByteArray()
+                ).toString()
+            }
             Product(
-                item.optString("name"),
+                name,
                 item.optString("category"),
                 item.optDouble("purchasePrice"),
                 item.optDouble("sellingPrice"),
                 item.optInt("stock"),
                 item.optString("expiryDate"),
-                item.optString("barcode")
+                barcode,
+                stableId
             )
         }
     } catch (_: Exception) {
@@ -417,6 +427,7 @@ private fun saveProducts(context: Context, products: List<Product>) {
     val array = JSONArray()
     products.forEach { product ->
         array.put(JSONObject().apply {
+            put("id", product.id)
             put("name", product.name)
             put("category", product.category)
             put("purchasePrice", product.purchasePrice)
