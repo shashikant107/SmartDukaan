@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS sd_orders (
   total_amount REAL NOT NULL CHECK (total_amount >= 0),
   status TEXT NOT NULL DEFAULT 'pending'
     CHECK (status IN ('pending','accepted','rejected','ready','collected')),
+  stock_deduction_token TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   FOREIGN KEY (shop_id) REFERENCES sd_shops(shop_id)
