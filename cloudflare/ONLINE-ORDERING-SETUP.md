@@ -21,6 +21,7 @@ Deploy `worker.js` as the Worker entrypoint. After deployment, `GET /health` sho
 - `GET /shop/{firebase-uid}` — customer pickup storefront.
 - `GET /api/shop/{firebase-uid}` — public customer-safe catalog.
 - `POST /api/shop/{firebase-uid}/orders` — create a pending pickup order.
+- `GET /api/shop/{firebase-uid}/orders/{order-id}?phone={customer-phone}` — verify order ID and phone, then return customer-safe status details.
 - `POST /api/owner/catalog` — authenticated owner catalog publish.
 - `GET /api/owner/orders` — authenticated shopkeeper order list.
 - `PATCH /api/owner/orders/{order-id}` — authenticated status transition.
