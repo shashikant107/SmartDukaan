@@ -76,6 +76,37 @@ async function extractSpki(buffer) {
   return bytes.slice(spki.start, spki.end).buffer;
 }
 
+function base64UrlBytes(bytes) { let binary=""; for (const b of new Uint8Array(bytes)) binary+=String.fromCharCode(b); return btoa(binary).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,""); }
+function base64UrlText(value) { return base64UrlBytes(new TextEncoder().encode(value)); }
+let fcmAccessCache={token:"",expires:0};
+async function firebaseMessagingAccessToken(env) {
+  if (fcmAccessCache.token && fcmAccessCache.expires>Date.now()+60000) return fcmAccessCache.token;
+  const email=env.FIREBASE_CLIENT_EMAIL, pem=String(env.FIREBASE_PRIVATE_KEY||"").replace(/\\n/g,"\n");
+  if (!email || !pem || !env.FIREBASE_PROJECT_ID) throw new Error("Firebase messaging credentials are missing.");
+  const der=atob(pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g,""));
+  const keyBytes=Uint8Array.from(der,c=>c.charCodeAt(0));
+  const key=await crypto.subtle.importKey("pkcs8",keyBytes.buffer,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["sign"]);
+  const issued=now();
+  const unsigned=base64UrlText(JSON.stringify({alg:"RS256",typ:"JWT"}))+"."+base64UrlText(JSON.stringify({iss:email,scope:"https://www.googleapis.com/auth/firebase.messaging",aud:"https://oauth2.googleapis.com/token",iat:issued,exp:issued+3600}));
+  const signature=await crypto.subtle.sign("RSASSA-PKCS1-v1_5",key,new TextEncoder().encode(unsigned));
+  const assertion=unsigned+"."+base64UrlBytes(signature);
+  const response=await fetch("https://oauth2.googleapis.com/token",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"urn:ietf:params:oauth:grant-type:jwt-bearer",assertion})});
+  const data=await response.json(); if(!response.ok||!data.access_token) throw new Error(data.error_description||"Firebase OAuth token request failed.");
+  fcmAccessCache={token:data.access_token,expires:Date.now()+Number(data.expires_in||3600)*1000}; return data.access_token;
+}
+async function sendCustomerPush(env,shopId,customerUid,orderId,status,origin) {
+  if(!customerUid) return;
+  try {
+    const rows=await env.DB.prepare("SELECT token FROM sd_customer_push_tokens WHERE shop_id=? AND customer_uid=?").bind(shopId,customerUid).all();
+    const tokens=(rows.results||[]).map(x=>x.token).filter(Boolean); if(!tokens.length) return;
+    const access=await firebaseMessagingAccessToken(env);
+    for(const token of tokens) {
+      const response=await fetch("https://fcm.googleapis.com/v1/projects/"+encodeURIComponent(env.FIREBASE_PROJECT_ID)+"/messages:send",{method:"POST",headers:{authorization:"Bearer "+access,"content-type":"application/json"},body:JSON.stringify({message:{token,notification:{title:"Smart Dukaan order update",body:"Your order "+orderId+" is now "+String(status).toUpperCase()+"."},webpush:{fcm_options:{link:origin+"/shop/"+encodeURIComponent(shopId)+"?order="+encodeURIComponent(orderId)}}}})});
+      if(!response.ok) { const detail=await response.text(); if(response.status===404||/UNREGISTERED|registration-token-not-registered/i.test(detail)) await env.DB.prepare("DELETE FROM sd_customer_push_tokens WHERE shop_id=? AND customer_uid=? AND token=?").bind(shopId,customerUid,token).run(); else console.error("FCM send failed",response.status,detail.slice(0,300)); }
+    }
+  } catch(error) { console.error("Customer push notification failed",error?.message||error); }
+}
+
 function cors(request) {
   const origin = request.headers.get("origin");
   const headers = new Headers({ "access-control-allow-methods": "GET,POST,PATCH,OPTIONS", "access-control-allow-headers": "content-type,authorization", "vary": "Origin" });
@@ -135,6 +166,13 @@ async function handle(request, env) {
   if (request.method === "GET" && path[0] === "api" && path[1] === "shop" && path[2] && path.length === 3) {
     const data = await catalog(env, path[2]);
     return data ? json(data) : json({ error: "Shop not found or not published." }, 404);
+  }
+
+  if (request.method === "POST" && path[0] === "api" && path[1] === "shop" && path[2] && path[3] === "push-token" && path.length === 4) {
+    const uid=await verifyFirebaseToken(request,env); const data=await body(request,8000); const token=String(data.token||"").trim();
+    if(token.length<40||token.length>4096) return json({error:"Invalid notification token."},400);
+    const stamp=now(); await env.DB.prepare("INSERT INTO sd_customer_push_tokens(shop_id,customer_uid,token,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(shop_id,customer_uid,token) DO UPDATE SET updated_at=excluded.updated_at").bind(path[2],uid,token,stamp,stamp).run();
+    return json({ok:true});
   }
 
   if ((request.method === "GET" || request.method === "PUT") && path[0] === "api" && path[1] === "shop" && path[2] && path[3] === "profile" && path.length === 4) {
@@ -210,7 +248,7 @@ async function handle(request, env) {
     const data = await body(request, 4000);
     const next = String(data.status || "");
     if (!["accepted","rejected","ready","collected"].includes(next)) return json({ error: "Invalid order status." }, 400);
-    const order = await env.DB.prepare("SELECT order_id,status,items_json FROM sd_orders WHERE order_id=? AND shop_id=?").bind(path[3],uid).first();
+    const order = await env.DB.prepare("SELECT order_id,status,items_json,customer_uid FROM sd_orders WHERE order_id=? AND shop_id=?").bind(path[3],uid).first();
     if (!order) return json({ error: "Order not found." }, 404);
     const allowed = { pending:["accepted","rejected"], accepted:["ready"], ready:["collected"] };
     if (!(allowed[order.status] || []).includes(next)) return json({ error: "This status change is not allowed." }, 409);
@@ -224,17 +262,23 @@ async function handle(request, env) {
       const updated = await env.DB.prepare("SELECT status,stock_deduction_token FROM sd_orders WHERE order_id=? AND shop_id=?").bind(path[3],uid).first();
       if (updated?.status !== "accepted" || updated?.stock_deduction_token !== token) return json({ error: "Order was already processed or stock is insufficient." }, 409);
       const stockRows = await env.DB.prepare("SELECT product_id,stock FROM sd_products WHERE shop_id=? AND product_id IN (SELECT product_id FROM sd_order_items WHERE order_id=?)").bind(uid,path[3]).all();
+      await sendCustomerPush(env,uid,order.customer_uid,path[3],"accepted",url.origin);
       return json({ ok:true, status:"accepted", message:"Order accepted. Stock deducted.", stocks:(stockRows.results || []).map(p => ({ productId:p.product_id, stock:p.stock })) });
     }
     const changed = await env.DB.prepare("UPDATE sd_orders SET status=?,updated_at=? WHERE order_id=? AND shop_id=? AND status=?").bind(next,now(),path[3],uid,order.status).run();
     if (!changed.meta?.changes) return json({ error:"Order was updated by another request." },409);
+    await sendCustomerPush(env,uid,order.customer_uid,path[3],next,url.origin);
     return json({ ok:true,status:next });
   }
 
+  if (request.method === "GET" && url.pathname === "/firebase-messaging-sw.js") {
+    const script="self.addEventListener('push',event=>{let data={};try{data=event.data?event.data.json():{};}catch(e){data={body:event.data?event.data.text():''};}const n=data.notification||data;const title=n.title||'Smart Dukaan order update';const options={body:n.body||'Your order has a new update.',icon:'/icon-192.png',data:{url:(data.fcmOptions&&data.fcmOptions.link)||(data.webpush&&data.webpush.fcm_options&&data.webpush.fcm_options.link)||'/'} };event.waitUntil(self.registration.showNotification(title,options));});self.addEventListener('notificationclick',event=>{event.notification.close();const target=event.notification.data&&event.notification.data.url||'/';event.waitUntil(clients.matchAll({type:'window',includeUncontrolled:true}).then(list=>{for(const client of list){if('focus' in client){client.navigate(target);return client.focus();}}return clients.openWindow(target);}));});";
+    return new Response(script,{headers:{"content-type":"application/javascript; charset=utf-8","service-worker-allowed":"/","cache-control":"no-store"}});
+  }
   if (request.method === "GET" && path[0] === "shop" && path[1]) {
     const data = await catalog(env, path[1]);
     if (!data) return new Response("Shop not found or not published.", {status:404,headers:{"content-type":"text/plain; charset=utf-8"}});
-    return new Response(storefrontHtml(data, url.origin), { headers: { "content-type":"text/html; charset=utf-8", "cache-control":"no-store", "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://www.gstatic.com https://www.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://www.google.com; frame-src https://www.google.com https://recaptcha.google.com https://www.recaptcha.net; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
+    return new Response(storefrontHtml(data, url.origin), { headers: { "content-type":"text/html; charset=utf-8", "cache-control":"no-store", "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://www.gstatic.com https://www.google.com; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://www.google.com https://fcmregistrations.googleapis.com https://firebaseinstallations.googleapis.com; worker-src 'self'; manifest-src 'self'; frame-src https://www.google.com https://recaptcha.google.com https://www.recaptcha.net; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
   }
   return json({ error: "Not found." }, 404);
 }
