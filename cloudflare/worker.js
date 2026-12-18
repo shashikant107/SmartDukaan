@@ -1,0 +1,205 @@
+const FIREBASE_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+const now = () => Math.floor(Date.now() / 1000);
+const b64url = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+let certCache = { expires: 0, keys: {} };
+
+async function verifyFirebaseToken(request, env) {
+  const header = request.headers.get("authorization") || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (!token || !env.FIREBASE_PROJECT_ID) throw new Error("Sign in required.");
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new Error("Invalid sign-in token.");
+  const head = JSON.parse(new TextDecoder().decode(b64url(parts[0])));
+  const claims = JSON.parse(new TextDecoder().decode(b64url(parts[1])));
+  if (head.alg !== "RS256" || !head.kid) throw new Error("Invalid sign-in token.");
+  if (claims.aud !== env.FIREBASE_PROJECT_ID ||
+      claims.iss !== "https://securetoken.google.com/" + env.FIREBASE_PROJECT_ID ||
+      !claims.sub || claims.sub !== claims.user_id && claims.user_id ||
+      !claims.exp || claims.exp <= now() || !claims.iat || claims.iat > now() + 60) {
+    throw new Error("Sign-in token expired or invalid.");
+  }
+  if (certCache.expires < Date.now() || !certCache.keys[head.kid]) {
+    const response = await fetch(FIREBASE_CERTS_URL);
+    if (!response.ok) throw new Error("Could not verify sign-in right now.");
+    const keys = await response.json();
+    const cacheControl = response.headers.get("cache-control") || "";
+    const maxAge = Number((cacheControl.match(/max-age=(\d+)/) || [])[1] || 300);
+    certCache = { expires: Date.now() + Math.min(maxAge, 3600) * 1000, keys };
+  }
+  const cert = certCache.keys[head.kid];
+  if (!cert) throw new Error("Sign-in key not recognized.");
+  const pem = cert.replace(/-----BEGIN CERTIFICATE-----|-----END CERTIFICATE-----|\s/g, "");
+  const der = b64url(pem.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, ""));
+  const certBuffer = der.buffer.slice(der.byteOffset, der.byteOffset + der.byteLength);
+  const x509 = await crypto.subtle.importKey("spki", await extractSpki(certBuffer), { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  const valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", x509, b64url(parts[2]), new TextEncoder().encode(parts[0] + "." + parts[1]));
+  if (!valid) throw new Error("Sign-in token signature is invalid.");
+  return claims.sub;
+}
+
+// Extract SubjectPublicKeyInfo from the X.509 certificate DER using a small DER reader.
+async function extractSpki(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let i = 0;
+  const readLen = () => { let n = bytes[i++]; if (n < 128) return n; const count = n & 127; n = 0; for (let j = 0; j < count; j++) n = n * 256 + bytes[i++]; return n; };
+  const skip = () => { const tag = bytes[i++]; const len = readLen(); const start = i; i += len; return { tag, start, len }; };
+  if (bytes[i++] !== 0x30) throw new Error("Bad certificate.");
+  readLen();
+  skip(); skip();
+  const bitString = skip();
+  if (bitString.tag !== 0x03) throw new Error("Bad certificate key.");
+  const start = bitString.start + 1;
+  const end = bitString.start + bitString.len;
+  return bytes.slice(start, end).buffer;
+}
+
+function cors(request) {
+  const origin = request.headers.get("origin");
+  const headers = new Headers({ "access-control-allow-methods": "GET,POST,PATCH,OPTIONS", "access-control-allow-headers": "content-type,authorization", "vary": "Origin" });
+  if (origin && /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(origin)) headers.set("access-control-allow-origin", origin);
+  return headers;
+}
+function withCors(response, request) {
+  const headers = new Headers(response.headers);
+  for (const [k,v] of cors(request)) headers.set(k,v);
+  return new Response(response.body, { status: response.status, headers });
+}
+async function body(request, max = 256000) {
+  const text = await request.text();
+  if (text.length > max) throw new Error("Request is too large.");
+  return JSON.parse(text || "{}");
+}
+async function owner(request, env) { return verifyFirebaseToken(request, env); }
+
+async function catalog(env, shopId) {
+  const shop = await env.DB.prepare("SELECT shop_id, shop_name FROM sd_shops WHERE shop_id=? AND is_published=1").bind(shopId).first();
+  if (!shop) return null;
+  const products = await env.DB.prepare("SELECT product_id, name, category, selling_price, stock FROM sd_products WHERE shop_id=? AND is_available=1 AND stock>0 ORDER BY name").bind(shopId).all();
+  return { shop: { id: shop.shop_id, name: shop.shop_name }, products: products.results || [] };
+}
+
+async function handle(request, env) {
+  if (!env.DB) return json({ error: "D1 binding DB is missing." }, 503);
+  const url = new URL(request.url);
+  const path = url.pathname.split("/").filter(Boolean);
+  if (request.method === "GET" && url.pathname === "/health") return json({ ok: true, service: "Smart Dukaan Orders API" });
+
+  if (request.method === "POST" && url.pathname === "/api/owner/catalog") {
+    const uid = await owner(request, env);
+    const data = await body(request);
+    const shopName = String(data.shopName || "Smart Dukaan Shop").trim().slice(0, 80) || "Smart Dukaan Shop";
+    if (!Array.isArray(data.products) || data.products.length > 1000) return json({ error: "Invalid product list." }, 400);
+    const stamp = now();
+    const statements = [
+      env.DB.prepare("INSERT INTO sd_shops(shop_id,shop_name,is_published,updated_at) VALUES(?,?,1,?) ON CONFLICT(shop_id) DO UPDATE SET shop_name=excluded.shop_name, updated_at=excluded.updated_at").bind(uid, shopName, stamp)
+    ];
+    const seen = new Set();
+    for (const p of data.products) {
+      const id = String(p.id || "").slice(0, 100);
+      const name = String(p.name || "").trim().slice(0, 120);
+      const price = Number(p.sellingPrice);
+      const stock = Math.max(0, Math.floor(Number(p.stock) || 0));
+      if (!id || !name || seen.has(id) || !Number.isFinite(price) || price < 0 || price > 10000000) continue;
+      seen.add(id);
+      statements.push(env.DB.prepare("INSERT INTO sd_products(shop_id,product_id,name,category,selling_price,stock,is_available,updated_at) VALUES(?,?,?,?,?,?,1,?) ON CONFLICT(shop_id,product_id) DO UPDATE SET name=excluded.name,category=excluded.category,selling_price=excluded.selling_price,stock=excluded.stock,is_available=1,updated_at=excluded.updated_at").bind(uid,id,name,String(p.category || "").slice(0,80),price,stock,stamp));
+    }
+    await env.DB.batch(statements);
+    return json({ ok: true, published: seen.size, shopId: uid, shopUrl: new URL("/shop/" + encodeURIComponent(uid), url.origin).toString() });
+  }
+
+  if (request.method === "GET" && path[0] === "api" && path[1] === "shop" && path[2]) {
+    const data = await catalog(env, path[2]);
+    return data ? json(data) : json({ error: "Shop not found or not published." }, 404);
+  }
+
+  if (request.method === "POST" && path[0] === "api" && path[1] === "shop" && path[2] && path[3] === "orders") {
+    const shopId = path[2];
+    const data = await body(request, 20000);
+    const name = String(data.customerName || "").trim().slice(0, 80);
+    const phone = String(data.customerPhone || "").replace(/[^0-9+]/g, "").slice(0, 16);
+    if (name.length < 2 || phone.replace(/\D/g, "").length < 10 || !Array.isArray(data.items) || !data.items.length || data.items.length > 50) return json({ error: "Enter a valid name, mobile number and cart." }, 400);
+    const current = await catalog(env, shopId);
+    if (!current) return json({ error: "Shop is unavailable." }, 404);
+    const available = new Map(current.products.map(p => [p.product_id, p]));
+    const items = []; let total = 0;
+    for (const item of data.items) {
+      const p = available.get(String(item.productId || ""));
+      const qty = Math.floor(Number(item.quantity));
+      if (!p || !Number.isInteger(qty) || qty < 1 || qty > 99 || p.stock < qty) return json({ error: "A product is unavailable or has insufficient stock. Refresh the shop and try again." }, 409);
+      items.push({ productId: p.product_id, productName: p.name, quantity: qty, unitPrice: p.selling_price });
+      total += p.selling_price * qty;
+    }
+    const orderId = crypto.randomUUID();
+    const stamp = now();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO sd_orders(order_id,shop_id,customer_name,customer_phone,items_json,total_amount,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'pending',?,?)").bind(orderId,shopId,name,phone,JSON.stringify(items),Number(total.toFixed(2)),stamp,stamp),
+      ...items.map(i => env.DB.prepare("INSERT INTO sd_order_items(order_id,shop_id,product_id,product_name,quantity,unit_price) VALUES(?,?,?,?,?,?)").bind(orderId,shopId,i.productId,i.productName,i.quantity,i.unitPrice))
+    ]);
+    return json({ ok: true, orderId, status: "pending", totalAmount: Number(total.toFixed(2)), payment: "Pay at shop: Cash or UPI" }, 201);
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/owner/orders") {
+    const uid = await owner(request, env);
+    const result = await env.DB.prepare("SELECT order_id,customer_name,customer_phone,items_json,total_amount,status,created_at,updated_at FROM sd_orders WHERE shop_id=? ORDER BY created_at DESC LIMIT 100").bind(uid).all();
+    return json({ orders: (result.results || []).map(o => ({ id:o.order_id, customerName:o.customer_name, customerPhone:o.customer_phone, items:JSON.parse(o.items_json), totalAmount:o.total_amount, status:o.status, createdAt:o.created_at, updatedAt:o.updated_at })) });
+  }
+
+  if (request.method === "PATCH" && path[0] === "api" && path[1] === "owner" && path[2] === "orders" && path[3]) {
+    const uid = await owner(request, env);
+    const data = await body(request, 4000);
+    const next = String(data.status || "");
+    if (!["accepted","rejected","ready","collected"].includes(next)) return json({ error: "Invalid order status." }, 400);
+    const order = await env.DB.prepare("SELECT order_id,status,items_json FROM sd_orders WHERE order_id=? AND shop_id=?").bind(path[3],uid).first();
+    if (!order) return json({ error: "Order not found." }, 404);
+    const allowed = { pending:["accepted","rejected"], accepted:["ready"], ready:["collected"] };
+    if (!(allowed[order.status] || []).includes(next)) return json({ error: "This status change is not allowed." }, 409);
+    if (next === "accepted") {
+      const items = JSON.parse(order.items_json);
+      const checks = items.map(i => env.DB.prepare("SELECT stock FROM sd_products WHERE shop_id=? AND product_id=?").bind(uid,i.productId));
+      const stocks = await Promise.all(checks.map(s => s.first()));
+      if (stocks.some((s,i) => !s || s.stock < items[i].quantity)) return json({ error: "Not enough stock to accept this order. Refresh catalog first." }, 409);
+      const statements = [
+        env.DB.prepare("UPDATE sd_orders SET status='accepted',updated_at=? WHERE order_id=? AND shop_id=? AND status='pending'").bind(now(),path[3]),
+        ...items.map(i => env.DB.prepare("UPDATE sd_products SET stock=stock-?,updated_at=? WHERE shop_id=? AND product_id=? AND stock>=? AND EXISTS(SELECT 1 FROM sd_orders WHERE order_id=? AND status='accepted')").bind(i.quantity,now(),uid,i.productId,i.quantity,path[3]))
+      ];
+      await env.DB.batch(statements);
+      const updated = await env.DB.prepare("SELECT status FROM sd_orders WHERE order_id=? AND shop_id=?").bind(path[3],uid).first();
+      if (updated?.status !== "accepted") return json({ error: "Order was already processed." }, 409);
+      return json({ ok:true, status:"accepted", message:"Order accepted. Stock deduction was recorded." });
+    }
+    const changed = await env.DB.prepare("UPDATE sd_orders SET status=?,updated_at=? WHERE order_id=? AND shop_id=? AND status=?").bind(next,now(),path[3],uid,order.status).run();
+    if (!changed.meta?.changes) return json({ error:"Order was updated by another request." },409);
+    return json({ ok:true,status:next });
+  }
+
+  if (request.method === "GET" && path[0] === "shop" && path[1]) {
+    const data = await catalog(env, path[1]);
+    if (!data) return new Response("Shop not found or not published.", {status:404,headers:{"content-type":"text/plain; charset=utf-8"}});
+    return new Response(storefrontHtml(data, url.origin), { headers: { "content-type":"text/html; charset=utf-8", "cache-control":"no-store", "x-content-type-options":"nosniff", "content-security-policy":"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } });
+  }
+  return json({ error: "Not found." }, 404);
+}
+
+function storefrontHtml(data, origin) {
+  const safe = JSON.stringify(data).replace(/</g,"\\u003c");
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(data.shop.name)} | Smart Dukaan</title><style>
+  *{box-sizing:border-box}body{margin:0;background:#f4f6fb;color:#15243a;font:16px system-ui}header{background:#10243e;color:white;padding:22px 18px}header h1{margin:0;font-size:23px}header p{margin:5px 0 0;color:#c8d7ec}.wrap{max-width:760px;margin:auto;padding:16px}.products{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.card,.panel{background:white;border:1px solid #e4e9f1;border-radius:14px;padding:15px}.card h3{margin:0 0 5px;font-size:17px}.muted{color:#68778c;font-size:13px}.price{font-weight:750;font-size:18px;margin:9px 0}.btn{border:0;border-radius:9px;background:#246bce;color:white;padding:10px 14px;font-weight:650}.btn:disabled{opacity:.4}.qty{display:flex;align-items:center;gap:12px}.qty button{width:32px;height:32px;border:1px solid #d5deea;border-radius:8px;background:white}.panel{margin-top:16px}.panel input{width:100%;padding:12px;border:1px solid #ccd5e2;border-radius:9px;margin:6px 0 12px;font:inherit}.row{display:flex;justify-content:space-between;gap:12px;margin:9px 0}.total{font-size:20px;font-weight:800}.notice{padding:12px;background:#eaf2ff;border-radius:10px;margin-top:12px}.empty{padding:30px;text-align:center;color:#68778c}
+  </style><header><div class="wrap"><h1>${escapeHtml(data.shop.name)}</h1><p>Order online · Collect at the shop · Pay by Cash or UPI</p></div></header><main class="wrap"><h2>Available products</h2><div id="products" class="products"></div><section class="panel"><h2>Your pickup order</h2><div id="cart"></div><label>Your name<input id="name" maxlength="80" autocomplete="name" placeholder="Customer name"></label><label>Mobile number<input id="phone" maxlength="16" inputmode="tel" autocomplete="tel" placeholder="10-digit mobile number"></label><button id="place" class="btn" style="width:100%">Place pickup order</button><div class="muted" style="margin-top:10px">Payment is made at the shop when you collect your order.</div><div id="message" role="status"></div></section></main><script>
+  const DATA=${safe};const cart={};const money=n=>'₹'+Number(n).toFixed(2);const el=id=>document.getElementById(id);
+  function render(){el('products').innerHTML=DATA.products.length?DATA.products.map(p=>'<article class="card"><h3>'+esc(p.name)+'</h3><div class="muted">'+esc(p.category||'')+'</div><div class="price">'+money(p.selling_price)+'</div><div class="row"><span class="muted">'+p.stock+' available</span><button class="btn" onclick="add(\''+escAttr(p.product_id)+'\')">Add</button></div></article>').join(''):'<div class="empty">No products available right now.</div>';const rows=DATA.products.filter(p=>cart[p.product_id]).map(p=>'<div class="row"><span>'+esc(p.name)+' × '+cart[p.product_id]+'</span><b>'+money(p.selling_price*cart[p.product_id])+'</b></div>').join('');const total=DATA.products.reduce((s,p)=>s+(cart[p.product_id]||0)*p.selling_price,0);el('cart').innerHTML=rows||'<p class="muted">Your cart is empty.</p>'+(rows?'<div class="row total"><span>Total</span><span>'+money(total)+'</span></div>':'');el('place').disabled=!total;}
+  function add(id){const p=DATA.products.find(x=>x.product_id===id);if(p&&(cart[id]||0)<Math.min(99,p.stock))cart[id]=(cart[id]||0)+1;render();}
+  function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}function escAttr(s){return String(s).replace(/[^a-zA-Z0-9_-]/g,'');}
+  el('place').onclick=async()=>{const customerName=el('name').value.trim(),customerPhone=el('phone').value.trim(),items=Object.entries(cart).map(([productId,quantity])=>({productId,quantity}));if(customerName.length<2||customerPhone.replace(/\D/g,'').length<10||!items.length){el('message').textContent='Enter your name, valid mobile number and add products.';return;}el('place').disabled=true;el('message').textContent='Placing your order…';try{const r=await fetch('/api/shop/'+encodeURIComponent(DATA.shop.id)+'/orders',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({customerName,customerPhone,items})});const d=await r.json();if(!r.ok)throw new Error(d.error||'Could not place order.');el('message').innerHTML='<div class="notice"><b>Order placed!</b><br>Order ID: '+esc(d.orderId)+'<br>Total: '+money(d.totalAmount)+'<br>Please collect at the shop and pay by Cash or UPI.</div>';Object.keys(cart).forEach(k=>delete cart[k]);render();}catch(e){el('message').textContent=e.message;}finally{el('place').disabled=false;}};
+  render();
+  </script></html>`;
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === "OPTIONS") return new Response(null,{status:204,headers:cors(request)});
+    try { return withCors(await handle(request,env),request); }
+    catch (error) { return withCors(json({error:error?.message || "Request failed."},400),request); }
+  }
+};
