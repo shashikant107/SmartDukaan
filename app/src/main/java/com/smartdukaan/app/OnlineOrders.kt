@@ -56,6 +56,18 @@ private suspend fun firebaseIdToken(): String = suspendCancellableCoroutine { co
     }
 }
 
+private fun apiResponse(connection: HttpURLConnection): String {
+    val code = connection.responseCode
+    val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+    val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+    if (code !in 200..299) {
+        val message = try { JSONObject(response).optString("error", "Request failed ($code).") }
+        catch (_: Exception) { "Request failed ($code)." }
+        throw IllegalStateException(message)
+    }
+    return response
+}
+
 private suspend fun ownerOrdersRequest(baseUrl: String, token: String): List<OnlineOrder> = withContext(Dispatchers.IO) {
     val connection = (URL(baseUrl.trimEnd('/') + "/api/owner/orders").openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
@@ -65,10 +77,7 @@ private suspend fun ownerOrdersRequest(baseUrl: String, token: String): List<Onl
         setRequestProperty("Accept", "application/json")
     }
     try {
-        val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val response = stream.bufferedReader().use { it.readText() }
-        if (code !in 200..299) throw IllegalStateException(JSONObject(response).optString("error", "Could not load orders."))
+        val response = apiResponse(connection)
         val array = JSONObject(response).optJSONArray("orders") ?: JSONArray()
         (0 until array.length()).map { index ->
             val item = array.getJSONObject(index)
@@ -91,6 +100,51 @@ private suspend fun ownerOrdersRequest(baseUrl: String, token: String): List<Onl
     }
 }
 
+private suspend fun publishCatalogRequest(
+    baseUrl: String,
+    token: String,
+    shopName: String,
+    localProducts: String
+): JSONObject = withContext(Dispatchers.IO) {
+    val saved = JSONArray(localProducts)
+    val products = JSONArray()
+    for (index in 0 until saved.length()) {
+        val product = saved.optJSONObject(index) ?: continue
+        val id = product.optString("id").trim()
+        val name = product.optString("name").trim()
+        val price = product.optDouble("sellingPrice", Double.NaN)
+        val stock = product.optInt("stock", 0)
+        if (id.isBlank() || name.isBlank() || !price.isFinite() || price < 0 || stock < 0) continue
+        products.put(JSONObject().apply {
+            put("id", id)
+            put("name", name)
+            put("category", product.optString("category"))
+            put("sellingPrice", price)
+            put("stock", stock)
+        })
+    }
+    if (products.length() == 0) throw IllegalStateException("No valid products found. Add products with a selling price first.")
+    val payload = JSONObject().apply {
+        put("shopName", shopName.ifBlank { "Smart Dukaan Shop" })
+        put("products", products)
+    }
+    val connection = (URL(baseUrl.trimEnd('/') + "/api/owner/catalog").openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = 20000
+        readTimeout = 20000
+        doOutput = true
+        setRequestProperty("Authorization", "Bearer $token")
+        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        setRequestProperty("Accept", "application/json")
+    }
+    try {
+        connection.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(payload.toString()) }
+        JSONObject(apiResponse(connection))
+    } finally {
+        connection.disconnect()
+    }
+}
+
 @Composable
 internal fun OnlineOrdersScreen(
     modifier: Modifier = Modifier,
@@ -101,19 +155,28 @@ internal fun OnlineOrdersScreen(
     var workerUrl by remember { mutableStateOf(prefs.getString("orders_worker_url", "") ?: "") }
     var orders by remember { mutableStateOf<List<OnlineOrder>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
+    var publishing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var shopUrl by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    fun refresh() {
+    fun validBaseUrl(): String? {
         val base = workerUrl.trim().removeSuffix("/")
         if (!base.startsWith("https://") || base.contains(" ")) {
             error = "Enter your Cloudflare Worker HTTPS URL first."
-            return
+            return null
         }
+        return base
+    }
+
+    fun refresh() {
+        val base = validBaseUrl() ?: return
         scope.launch {
             busy = true
             error = null
+            message = null
             try {
                 val token = firebaseIdToken()
                 if (token.isBlank()) throw IllegalStateException("Please sign in again.")
@@ -128,33 +191,70 @@ internal fun OnlineOrdersScreen(
         }
     }
 
+    fun publishProducts() {
+        val base = validBaseUrl() ?: return
+        scope.launch {
+            publishing = true
+            error = null
+            message = null
+            try {
+                val token = firebaseIdToken()
+                if (token.isBlank()) throw IllegalStateException("Please sign in again.")
+                val productJson = prefs.getString("products", "[]") ?: "[]"
+                val shopName = prefs.getString("invoice_shop_name", "Smart Dukaan Shop") ?: "Smart Dukaan Shop"
+                val result = publishCatalogRequest(base, token, shopName, productJson)
+                shopUrl = result.optString("shopUrl").takeIf { it.startsWith("https://") }
+                message = "Published ${result.optInt("published")} products successfully."
+                prefs.edit().putString("orders_worker_url", base).apply()
+            } catch (e: Exception) {
+                error = e.message ?: "Could not publish products. Please try again."
+            } finally {
+                publishing = false
+            }
+        }
+    }
+
     Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Row {
                 TextButton(onClick = onBack) { Text("‹ Back") }
                 Text("Online Orders", color = OrdersNavy, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
-            IconButton(onClick = { refresh() }, enabled = !busy) { Icon(Icons.Default.Refresh, contentDescription = "Refresh orders") }
+            IconButton(onClick = { refresh() }, enabled = !busy && !publishing) { Icon(Icons.Default.Refresh, contentDescription = "Refresh orders") }
         }
         Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Cloudflare Worker URL", color = OrdersNavy, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
                     value = workerUrl,
-                    onValueChange = { workerUrl = it; error = null },
+                    onValueChange = { workerUrl = it; error = null; message = null },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     placeholder = { Text("https://your-worker.workers.dev") },
                     label = { Text("Worker HTTPS URL") }
                 )
-                Button(onClick = { refresh() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                Button(onClick = { publishProducts() }, enabled = !busy && !publishing, modifier = Modifier.fillMaxWidth()) {
+                    if (publishing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.White)
+                    else Text("Publish Products Online")
+                }
+                OutlinedButton(onClick = { refresh() }, enabled = !busy && !publishing, modifier = Modifier.fillMaxWidth()) {
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Text(if (loaded) "Refresh orders" else "Connect and load orders")
                 }
-                Text("Your customer shop link and order management use this Worker. Only your signed-in shop account can view these orders.", color = Color.Gray, fontSize = 11.sp)
+                Text("Only product name, category, selling price and stock are published. Purchase prices and private records stay on this phone.", color = Color.Gray, fontSize = 11.sp)
             }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+        message?.let { Text(it, color = OrdersTeal, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) }
+        shopUrl?.let { url ->
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF5F3))) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Your customer shop link", color = OrdersNavy, fontWeight = FontWeight.Bold)
+                    Text(url, color = OrdersTeal, fontSize = 12.sp)
+                    Text("Share this link only after checking the products and shop details.", color = Color.Gray, fontSize = 10.sp)
+                }
+            }
+        }
         if (busy && !loaded) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) { CircularProgressIndicator() }
         } else if (loaded && orders.isEmpty()) {
