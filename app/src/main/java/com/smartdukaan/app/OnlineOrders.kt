@@ -65,8 +65,12 @@ private fun apiResponse(connection: HttpURLConnection): String {
     val stream = if (code in 200..299) connection.inputStream else connection.errorStream
     val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
     if (code !in 200..299) {
-        val message = try { JSONObject(response).optString("error", "Request failed ($code).") }
-        catch (_: Exception) { "Request failed ($code)." }
+        val message = if (code == 409) {
+            "Cannot accept this order: it may already be processed, the product is unavailable, or stock is insufficient. Refresh orders, check stock and publish products again, or reject the order."
+        } else {
+            try { JSONObject(response).optString("error", "Request failed ($code).") }
+            catch (_: Exception) { "Request failed ($code)." }
+        }
         throw IllegalStateException(message)
     }
     return response
