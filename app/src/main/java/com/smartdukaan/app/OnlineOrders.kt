@@ -170,7 +170,7 @@ internal fun OnlineOrdersScreen(
     var publishing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    var shopUrl by remember { mutableStateOf<String?>(null) }
+    var shopUrl by remember { mutableStateOf(prefs.getString("customer_shop_url", null)) }
     var loaded by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -216,6 +216,9 @@ internal fun OnlineOrdersScreen(
                 val shopName = prefs.getString("invoice_shop_name", "Smart Dukaan Shop") ?: "Smart Dukaan Shop"
                 val result = publishCatalogRequest(base, token, shopName, productJson)
                 shopUrl = result.optString("shopUrl").takeIf { it.startsWith("https://") }
+                shopUrl?.let { savedUrl ->
+                    prefs.edit().putString("customer_shop_url", savedUrl).apply()
+                }
                 message = "Published ${result.optInt("published")} products successfully."
                 prefs.edit().putString("orders_worker_url", base).apply()
             } catch (e: Exception) {
