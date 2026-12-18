@@ -295,7 +295,7 @@ function storefrontHtml(data, origin) {
     if(!user){status.textContent='Please sign in first.';return;}
     if(!('serviceWorker' in navigator)||!('Notification' in window)||!('PushManager' in window)){status.textContent='This browser does not support web push notifications.';return;}
     if(!window.isSecureContext){status.textContent='Notifications require a secure HTTPS connection.';return;}
-    if(!firebase.messaging.isSupported()){status.textContent='Push notifications are not supported in this browser.';return;}
+    if(!(await firebase.messaging.isSupported())){status.textContent='Push notifications are not supported in this browser.';return;}
     try{
       status.textContent='Requesting notification permission…'; const permission=await Notification.requestPermission();
       if(permission!=='granted'){status.textContent='Notifications were not allowed. You can enable them in browser settings.';return;}
