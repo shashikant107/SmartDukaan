@@ -878,7 +878,16 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
             )
             7 -> OnlineOrdersScreen(
                 modifier = Modifier.padding(padding),
-                onBack = { selected = 3 }
+                onBack = { selected = 3 },
+                onStockChanged = { stockUpdates ->
+                    products.indices.forEach { index ->
+                        val product = products[index]
+                        stockUpdates[product.id]?.let { newStock ->
+                            products[index] = product.copy(stock = newStock)
+                        }
+                    }
+                    saveProducts(context, products)
+                }
             )
             }
         }
