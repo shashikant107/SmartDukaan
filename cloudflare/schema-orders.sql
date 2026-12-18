@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS sd_orders (
   shop_id TEXT NOT NULL,
   customer_name TEXT NOT NULL,
   customer_phone TEXT NOT NULL,
+  customer_uid TEXT,
   items_json TEXT NOT NULL,
   total_amount REAL NOT NULL CHECK (total_amount >= 0),
   status TEXT NOT NULL DEFAULT 'pending'
@@ -40,6 +41,9 @@ CREATE TABLE IF NOT EXISTS sd_orders (
 
 CREATE INDEX IF NOT EXISTS idx_sd_orders_shop_status_created
   ON sd_orders (shop_id, status, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_sd_orders_customer_history
+  ON sd_orders (shop_id, customer_uid, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS sd_order_items (
   order_id TEXT NOT NULL,
