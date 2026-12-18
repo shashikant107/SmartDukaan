@@ -762,6 +762,7 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                 onCustomers = { selected = 4 },
                 onExpenses = { selected = 5 },
                 onSuppliers = { selected = 6 },
+                onOrders = { selected = 7 },
                 onLinkGoogle = onLinkGoogle
             )
 
@@ -874,6 +875,10 @@ private fun DashboardApp(uid: String, onSignOut: () -> Unit, onLinkGoogle: () ->
                     val index = suppliers.indexOfFirst { it.name == supplierName }
                     if (index >= 0) { suppliers[index] = suppliers[index].copy(payments = listOf(payment) + suppliers[index].payments); saveSuppliers(context, suppliers) }
                 }
+            )
+            7 -> OnlineOrdersScreen(
+                modifier = Modifier.padding(padding),
+                onBack = { selected = 3 }
             )
             }
         }
@@ -1321,6 +1326,7 @@ private fun MoreScreen(
     onCustomers: () -> Unit,
     onExpenses: () -> Unit,
     onSuppliers: () -> Unit,
+    onOrders: () -> Unit,
     onLinkGoogle: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1366,6 +1372,9 @@ private fun MoreScreen(
                 }
                 OutlinedButton(onClick = onSuppliers, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.LocalShipping, null); Spacer(Modifier.width(8.dp)); Text("Supplier Management")
+                }
+                OutlinedButton(onClick = onOrders, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.ShoppingBag, null); Spacer(Modifier.width(8.dp)); Text("Online Pickup Orders")
                 }
                 OutlinedButton(
                     onClick = { showInvoiceSettings = true },
