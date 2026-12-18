@@ -1,5 +1,7 @@
 package com.smartdukaan.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -259,6 +261,14 @@ internal fun OnlineOrdersScreen(
                 Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Your customer shop link", color = OrdersNavy, fontWeight = FontWeight.Bold)
                     Text(url, color = OrdersTeal, fontSize = 12.sp)
+                    Button(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("Smart Dukaan shop link", url))
+                            message = "Shop link copied. You can paste it in Chrome or WhatsApp."
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Copy shop link") }
                     Text("Share this link only after checking the products and shop details.", color = Color.Gray, fontSize = 10.sp)
                 }
             }
