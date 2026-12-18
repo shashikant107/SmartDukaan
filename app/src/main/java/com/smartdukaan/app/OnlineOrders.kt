@@ -104,6 +104,26 @@ private suspend fun ownerOrdersRequest(baseUrl: String, token: String): List<Onl
     }
 }
 
+private suspend fun updateOwnerOrderRequest(baseUrl: String, token: String, orderId: String, status: String) = withContext(Dispatchers.IO) {
+    val connection = (URL(baseUrl.trimEnd('/') + "/api/owner/orders/" + orderId).openConnection() as HttpURLConnection).apply {
+        requestMethod = "PATCH"
+        connectTimeout = 15000
+        readTimeout = 15000
+        doOutput = true
+        setRequestProperty("Authorization", "Bearer $token")
+        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        setRequestProperty("Accept", "application/json")
+    }
+    try {
+        connection.outputStream.bufferedWriter(Charsets.UTF_8).use {
+            it.write(JSONObject().put("status", status).toString())
+        }
+        apiResponse(connection)
+    } finally {
+        connection.disconnect()
+    }
+}
+
 private suspend fun publishCatalogRequest(
     baseUrl: String,
     token: String,
@@ -168,6 +188,7 @@ internal fun OnlineOrdersScreen(
     var orders by remember { mutableStateOf<List<OnlineOrder>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var publishing by remember { mutableStateOf(false) }
+    var updatingOrderId by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var shopUrl by remember { mutableStateOf(prefs.getString("customer_shop_url", null)) }
@@ -199,6 +220,35 @@ internal fun OnlineOrdersScreen(
                 error = e.message ?: "Could not connect. Check the Worker URL and internet."
             } finally {
                 busy = false
+            }
+        }
+    }
+
+
+    fun updateOrderStatus(order: OnlineOrder, nextStatus: String) {
+        val base = validBaseUrl() ?: return
+        scope.launch {
+            updatingOrderId = order.id
+            error = null
+            message = null
+            try {
+                val token = firebaseIdToken()
+                if (token.isBlank()) throw IllegalStateException("Please sign in again.")
+                updateOwnerOrderRequest(base, token, order.id, nextStatus)
+                orders = ownerOrdersRequest(base, token)
+                loaded = true
+                prefs.edit().putString("orders_worker_url", base).apply()
+                message = when (nextStatus) {
+                    "accepted" -> "Order accepted. Stock was deducted."
+                    "rejected" -> "Order rejected."
+                    "ready" -> "Order marked ready for pickup."
+                    "collected" -> "Order marked collected."
+                    else -> "Order updated."
+                }
+            } catch (e: Exception) {
+                error = e.message ?: "Could not update this order."
+            } finally {
+                updatingOrderId = null
             }
         }
     }
@@ -303,6 +353,34 @@ internal fun OnlineOrdersScreen(
                                 Text("₹${ordersMoney(order.total)}", color = OrdersNavy, fontWeight = FontWeight.Bold)
                             }
                             Text("Order ${order.id.take(8)} • ${SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(order.createdAt * 1000))}", color = Color.Gray, fontSize = 10.sp)
+                            if (order.status in listOf("pending", "accepted", "ready")) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    when (order.status) {
+                                        "pending" -> {
+                                            Button(
+                                                onClick = { updateOrderStatus(order, "accepted") },
+                                                enabled = updatingOrderId == null,
+                                                modifier = Modifier.weight(1f)
+                                            ) { Text(if (updatingOrderId == order.id) "Updating…" else "Accept") }
+                                            OutlinedButton(
+                                                onClick = { updateOrderStatus(order, "rejected") },
+                                                enabled = updatingOrderId == null,
+                                                modifier = Modifier.weight(1f)
+                                            ) { Text("Reject") }
+                                        }
+                                        "accepted" -> Button(
+                                            onClick = { updateOrderStatus(order, "ready") },
+                                            enabled = updatingOrderId == null,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) { Text(if (updatingOrderId == order.id) "Updating…" else "Mark Ready") }
+                                        "ready" -> Button(
+                                            onClick = { updateOrderStatus(order, "collected") },
+                                            enabled = updatingOrderId == null,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) { Text(if (updatingOrderId == order.id) "Updating…" else "Mark Collected") }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
