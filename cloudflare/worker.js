@@ -95,16 +95,32 @@ async function firebaseMessagingAccessToken(env) {
   fcmAccessCache={token:data.access_token,expires:Date.now()+Number(data.expires_in||3600)*1000}; return data.access_token;
 }
 async function sendCustomerPush(env,shopId,customerUid,orderId,status,origin) {
-  if(!customerUid) return;
+  if(!customerUid) {
+    console.warn("Push diagnostic: order has no customer UID",{orderId,status});
+    return;
+  }
   try {
     const rows=await env.DB.prepare("SELECT token FROM sd_customer_push_tokens WHERE shop_id=? AND customer_uid=?").bind(shopId,customerUid).all();
-    const tokens=(rows.results||[]).map(x=>x.token).filter(Boolean); if(!tokens.length) return;
+    const tokens=(rows.results||[]).map(x=>x.token).filter(Boolean);
+    console.log("Push diagnostic: customer token lookup",{orderId,status,tokenCount:tokens.length});
+    if(!tokens.length) return;
     const access=await firebaseMessagingAccessToken(env);
     for(const token of tokens) {
       const response=await fetch("https://fcm.googleapis.com/v1/projects/"+encodeURIComponent(env.FIREBASE_PROJECT_ID)+"/messages:send",{method:"POST",headers:{authorization:"Bearer "+access,"content-type":"application/json"},body:JSON.stringify({message:{token,notification:{title:"Smart Dukaan order update",body:"Your order "+orderId+" is now "+String(status).toUpperCase()+"."},webpush:{fcm_options:{link:origin+"/shop/"+encodeURIComponent(shopId)+"?order="+encodeURIComponent(orderId)}}}})});
-      if(!response.ok) { const detail=await response.text(); if(response.status===404||/UNREGISTERED|registration-token-not-registered/i.test(detail)) await env.DB.prepare("DELETE FROM sd_customer_push_tokens WHERE shop_id=? AND customer_uid=? AND token=?").bind(shopId,customerUid,token).run(); else console.error("FCM send failed",response.status,detail.slice(0,300)); }
+      const detail=await response.text();
+      if(response.ok) {
+        console.log("FCM accepted push message",{orderId,status,httpStatus:response.status,response:detail.slice(0,200)});
+      } else {
+        console.error("FCM rejected push message",{orderId,status,httpStatus:response.status,detail:detail.slice(0,300)});
+        if(response.status===404||/UNREGISTERED|registration-token-not-registered/i.test(detail)) {
+          await env.DB.prepare("DELETE FROM sd_customer_push_tokens WHERE shop_id=? AND customer_uid=? AND token=?").bind(shopId,customerUid,token).run();
+          console.warn("Push diagnostic: removed unregistered token",{orderId});
+        }
+      }
     }
-  } catch(error) { console.error("Customer push notification failed",error?.message||error); }
+  } catch(error) {
+    console.error("Customer push notification failed",{orderId,status,error:error?.message||String(error)});
+  }
 }
 
 function cors(request) {
